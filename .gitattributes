@@ -1,0 +1,3 @@
+# Keep every file byte-for-byte as committed. Git's line-ending conversion would change the
+# bundled libraries, and tools\get-ai.ps1 checks those against their publishers' checksums.
+* -text
