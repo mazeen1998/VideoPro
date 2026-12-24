@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Codec check</title></head>
+<body><pre id="out">running</pre>
+<script type="module">
+const out = {};
+out.ua = navigator.userAgent.replace(/^.*?(Chrome|Edg)/, '$1');
+out.isolated = crossOriginIsolated;
+out.cores = navigator.hardwareConcurrency;
+const vid = async (codec, w, h, fps, hw) => {
+  try {
+    const s = await VideoEncoder.isConfigSupported({ codec, width: w, height: h, framerate: fps, bitrate: 8e6, hardwareAcceleration: hw, latencyMode: 'quality' });
+    return s.supported;
+  } catch (e) { return 'err ' + e.message; }
+};
+out.enc = {};
+for (const [n, c] of Object.entries({ 'h264 high 4.0': 'avc1.640028', 'h264 high 5.1': 'avc1.640033', 'h264 high 5.2': 'avc1.640034', 'h264 base': 'avc1.42002a', 'hevc 5.1': 'hvc1.1.6.L153.B0', 'av1': 'av01.0.12M.08', 'vp9': 'vp09.00.51.08' }))
+  out.enc[n] = { '1080p30 hw': await vid(c, 1920, 1080, 30, 'prefer-hardware'), '1080p30 any': await vid(c, 1920, 1080, 30, 'no-preference'), '4k60 hw': await vid(c, 3840, 2160, 60, 'prefer-hardware'), '1080x1920': await vid(c, 1080, 1920, 30, 'no-preference') };
+out.dec = {};
+for (const [n, c] of Object.entries({ h264: 'avc1.640033', hevc: 'hvc1.1.6.L153.B0', hevc10: 'hvc1.2.4.L153.B0', av1: 'av01.0.12M.08', vp9: 'vp09.00.51.08', vp8: 'vp8' }))
+  try { out.dec[n] = (await VideoDecoder.isConfigSupported({ codec: c, codedWidth: 1920, codedHeight: 1080 })).supported; } catch (e) { out.dec[n] = 'err ' + e.message; }
+out.aenc = {}; out.adec = {};
+for (const c of ['mp4a.40.2', 'opus', 'flac', 'pcm-s16']) {
+  try { out.aenc[c] = (await AudioEncoder.isConfigSupported({ codec: c, sampleRate: 48000, numberOfChannels: 2, bitrate: 192000 })).supported; } catch (e) { out.aenc[c] = 'err ' + e.message; }
+  try { out.adec[c] = (await AudioDecoder.isConfigSupported({ codec: c, sampleRate: 48000, numberOfChannels: 2 })).supported; } catch (e) { out.adec[c] = 'err ' + e.message; }
+}
+try { out.adec.mp3 = (await AudioDecoder.isConfigSupported({ codec: 'mp3', sampleRate: 44100, numberOfChannels: 2 })).supported; } catch (e) { out.adec.mp3 = 'err'; }
+const gl = document.createElement('canvas').getContext('webgl2');
+out.gl = gl ? { r: gl.getParameter(gl.VERSION), max: gl.getParameter(gl.MAX_TEXTURE_SIZE), half: !!gl.getExtension('EXT_color_buffer_half_float'), flt: !!gl.getExtension('EXT_color_buffer_float'), dbg: (e => e && gl.getParameter(e.UNMASKED_RENDERER_WEBGL))(gl.getExtension('WEBGL_debug_renderer_info')) } : null;
+out.api = { imageDecoder: 'ImageDecoder' in window, savePicker: 'showSaveFilePicker' in window, localFonts: 'queryLocalFonts' in window, opfs: !!(navigator.storage && navigator.storage.getDirectory), offscreen: 'OffscreenCanvas' in window, gpu: 'gpu' in navigator };
+out.rec = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/x-matroska;codecs=avc1'].filter(t => MediaRecorder.isTypeSupported(t));
+window.result = out;
+document.getElementById('out').textContent = JSON.stringify(out, null, 1);
+</script></body></html>

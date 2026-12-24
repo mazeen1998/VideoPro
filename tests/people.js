@@ -1,0 +1,38 @@
+/* A drawn person for testing background removal and tracking: head and shoulders in front of a busy room.
+   draw(ctx, w, h, t) paints one moment; person() gives a photo, film() a short video of the person moving. */
+import { makeClip } from './kit.js';
+
+export function draw(x, w, h, t = 0) {
+  const u = h / 720, R = (a, b, c, d) => x.fillRect(a * w, b * h, c * w, d * h), G = (x0, y0, x1, y1, ...s) => { const g = x.createLinearGradient(x0, y0, x1, y1); s.forEach((c, i) => g.addColorStop(i / (s.length - 1), c)); return g; }, B = (cx, cy, r, ...s) => { const g = x.createRadialGradient(cx, cy, 0, cx, cy, r); s.forEach((c, i) => g.addColorStop(i / (s.length - 1), c)); return g; };
+  // the room: a wall, a window, shelves, a lamp and a plant, a little out of focus
+  x.save(); x.filter = `blur(${3 * u}px)`; x.fillStyle = G(0, 0, w, h, '#b9ab97', '#8d7f70'); x.fillRect(0, 0, w, h); x.fillStyle = G(0, 0, 0, h * 0.6, '#dff0ff', '#a9cbe6'); R(0.05, 0.08, 0.24, 0.5); x.fillStyle = '#efe9df'; R(0.045, 0.07, 0.25, 0.02); R(0.045, 0.57, 0.25, 0.02); R(0.165, 0.07, 0.01, 0.5);
+  x.fillStyle = '#6d5137'; for (const y of [0.2, 0.42, 0.64]) R(0.7, y, 0.27, 0.02); ['#8c2f2f', '#2f5d8c', '#c9a13b', '#3c7a4c', '#7a4c8c', '#d8d2c4', '#a35a2a', '#30414f'].forEach((c, i) => { x.fillStyle = c; for (const k of [0, 1, 2]) R(0.71 + ((i * 3 + k * 5) % 8) * 0.03, 0.2 + k * 0.22 - 0.1 - (i % 3) * 0.015, 0.022, 0.1 + (i % 3) * 0.015); });
+  x.fillStyle = B(w * 0.36, h * 0.18, h * 0.22, 'rgba(255,236,190,.95)', 'rgba(255,220,150,0)'); x.fillRect(0, 0, w, h * 0.5); x.strokeStyle = '#3f6b3a'; x.lineWidth = 8 * u; for (let i = 0; i < 9; i++) { x.beginPath(); x.moveTo(w * 0.62, h * 0.98); x.quadraticCurveTo(w * (0.6 + i * 0.01), h * 0.7, w * (0.56 + i * 0.022), h * (0.55 + Math.abs(i - 4) * 0.03)); x.stroke(); } x.restore();
+  // the person
+  const cx = w * (0.48 + 0.07 * Math.sin(t * 1.1)), cy = h * 0.4 + 8 * u * Math.sin(t * 2.2), s = 1.28 * u, tilt = 0.06 * Math.sin(t * 1.7); x.save(); x.translate(cx, cy);
+  x.fillStyle = G(-230 * s, 0, 230 * s, 0, '#27406b', '#4a6ea8', '#3b5c92', '#22365a'); x.beginPath(); x.moveTo(-235 * s, 460 * s); x.bezierCurveTo(-235 * s, 250 * s, -190 * s, 190 * s, -70 * s, 165 * s); x.lineTo(70 * s, 165 * s); x.bezierCurveTo(190 * s, 190 * s, 235 * s, 250 * s, 235 * s, 460 * s); x.fill();
+  x.strokeStyle = 'rgba(12,22,44,.45)'; x.lineWidth = 4 * s; for (const k of [-1, 1]) { x.beginPath(); x.moveTo(k * 138 * s, 300 * s); x.quadraticCurveTo(k * 150 * s, 380 * s, k * 140 * s, 460 * s); x.stroke(); x.beginPath(); x.moveTo(k * 20 * s, 200 * s); x.quadraticCurveTo(k * 40 * s, 260 * s, k * 22 * s, 330 * s); x.stroke(); }
+  x.rotate(tilt); x.fillStyle = G(0, 60 * s, 0, 190 * s, '#a8704d', '#d79f78'); x.beginPath(); x.moveTo(-46 * s, 60 * s); x.lineTo(-52 * s, 168 * s); x.quadraticCurveTo(0, 212 * s, 52 * s, 168 * s); x.lineTo(46 * s, 60 * s); x.fill();
+  x.fillStyle = '#e9e4da'; for (const k of [-1, 1]) { x.beginPath(); x.moveTo(k * 50 * s, 150 * s); x.lineTo(k * 88 * s, 178 * s); x.lineTo(k * 34 * s, 226 * s); x.lineTo(0, 196 * s); x.fill(); }
+  x.fillStyle = '#2b1c14'; x.beginPath(); x.ellipse(0, -32 * s, 104 * s, 118 * s, 0, 0, 7); x.fill(); x.fillStyle = '#d29a74'; for (const k of [-1, 1]) { x.beginPath(); x.ellipse(k * 88 * s, 4 * s, 14 * s, 25 * s, 0, 0, 7); x.fill(); }
+  x.fillStyle = B(-22 * s, -20 * s, 160 * s, '#f3c9a6', '#dda27b', '#a86c49'); x.beginPath(); x.moveTo(-86 * s, -40 * s); x.bezierCurveTo(-94 * s, 60 * s, -52 * s, 118 * s, 0, 122 * s); x.bezierCurveTo(52 * s, 118 * s, 94 * s, 60 * s, 86 * s, -40 * s); x.bezierCurveTo(74 * s, -110 * s, -74 * s, -110 * s, -86 * s, -40 * s); x.fill();
+  x.fillStyle = '#2b1c14'; x.beginPath(); x.moveTo(-94 * s, 0); x.bezierCurveTo(-112 * s, -120 * s, -40 * s, -160 * s, 14 * s, -150 * s); x.bezierCurveTo(90 * s, -146 * s, 108 * s, -70 * s, 94 * s, 2 * s); x.bezierCurveTo(84 * s, -46 * s, 66 * s, -76 * s, 30 * s, -80 * s); x.bezierCurveTo(-20 * s, -72 * s, -70 * s, -78 * s, -94 * s, 0); x.fill();
+  x.strokeStyle = 'rgba(43,28,20,.8)'; x.lineWidth = 1.6 * s; for (let i = 0; i < 26; i++) { const a = -2.9 + i * 0.105, r = 116 * s; x.beginPath(); x.moveTo(Math.cos(a) * r * 0.9, -30 * s + Math.sin(a) * r); x.quadraticCurveTo(Math.cos(a) * r, -34 * s + Math.sin(a) * r * 1.06, Math.cos(a + 0.05) * (r + 13 * s), -30 * s + Math.sin(a + 0.05) * (r + 15 * s)); x.stroke(); }
+  for (const k of [-1, 1]) { x.fillStyle = '#fbf7f2'; x.beginPath(); x.ellipse(k * 36 * s, -6 * s, 17 * s, 9 * s, 0, 0, 7); x.fill(); x.fillStyle = '#4b3320'; x.beginPath(); x.arc(k * 36 * s, -6 * s, 8 * s, 0, 7); x.fill(); x.fillStyle = '#0c0806'; x.beginPath(); x.arc(k * 36 * s, -6 * s, 4 * s, 0, 7); x.fill(); x.fillStyle = '#fff'; x.beginPath(); x.arc(k * 36 * s + 3 * s, -9 * s, 2 * s, 0, 7); x.fill(); x.strokeStyle = '#33211a'; x.lineWidth = 6 * s; x.beginPath(); x.moveTo(k * 18 * s, -26 * s); x.quadraticCurveTo(k * 38 * s, -36 * s, k * 58 * s, -24 * s); x.stroke(); x.fillStyle = 'rgba(214,110,88,.28)'; x.beginPath(); x.ellipse(k * 50 * s, 36 * s, 20 * s, 13 * s, 0, 0, 7); x.fill(); }
+  x.strokeStyle = 'rgba(140,82,56,.75)'; x.lineWidth = 3.5 * s; x.beginPath(); x.moveTo(6 * s, 0); x.quadraticCurveTo(16 * s, 32 * s, 12 * s, 38 * s); x.quadraticCurveTo(0, 46 * s, -11 * s, 38 * s); x.stroke(); x.fillStyle = '#b3524b'; x.beginPath(); x.moveTo(-27 * s, 68 * s); x.quadraticCurveTo(0, 60 * s, 27 * s, 68 * s); x.quadraticCurveTo(0, 92 * s, -27 * s, 68 * s); x.fill(); x.restore();
+}
+/* where the person is, without the room: 1 or 0 for every point of a picture sw by sh */
+export function figure(w, h, t, sw, sh) {
+  const a = new OffscreenCanvas(w, h), q = a.getContext('2d'); let begun = false;
+  draw(new Proxy(q, { get: (o, k) => { const v = o[k]; return typeof v === 'function' ? (...r) => { if (k === 'translate' && !begun) { begun = true; o.clearRect(0, 0, w, h); } return v.apply(o, r); } : v; }, set: (o, k, v) => { o[k] = v; return true; } }), w, h, t);
+  const s = new OffscreenCanvas(sw, sh), x = s.getContext('2d', { willReadFrequently: true }); x.drawImage(a, 0, 0, sw, sh); const d = x.getImageData(0, 0, sw, sh).data; return Uint8Array.from({ length: sw * sh }, (_, i) => (d[i * 4 + 3] > 127 ? 1 : 0));
+}
+const canvas = (w, h) => { const c = new OffscreenCanvas(w, h); return [c, c.getContext('2d')]; };
+export async function person(w = 1280, h = 720, t = 0) { const [c, x] = canvas(w, h); draw(x, w, h, t); return new File([await c.convertToBlob({ type: 'image/jpeg', quality: 0.93 })], 'Person.jpg', { type: 'image/jpeg' }); }
+export async function film({ w = 1280, h = 720, secs = 3, fps = 30 } = {}) {
+  const { Mp4Writer, MemorySink } = await import('/js/export/mp4mux.js'), sink = new MemorySink(), mux = new Mp4Writer(sink, { video: { w, h, num: fps, den: 1, codec: 'avc' }, seconds: secs }), [c, x] = canvas(w, h);
+  const ve = new VideoEncoder({ output: (k, m) => { const d = new Uint8Array(k.byteLength); k.copyTo(d); mux.addVideo(d, k.timestamp, k.type === 'key', m?.decoderConfig?.description, m?.decoderConfig?.colorSpace); }, error: e => console.error(e) }); ve.configure({ codec: 'avc1.64002a', width: w, height: h, framerate: fps, bitrate: 1e7, avc: { format: 'avc' } });
+  for (let i = 0; i < secs * fps; i++) { draw(x, w, h, i / fps); const f = new VideoFrame(c, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) }); ve.encode(f, { keyFrame: i % 60 === 0 }); f.close(); while (ve.encodeQueueSize > 8) await new Promise(r => setTimeout(r, 2)); }
+  await ve.flush(); ve.close(); await mux.finish(); return new File([sink.blob('video/mp4')], 'Person.mp4', { type: 'video/mp4' });
+}
+export { makeClip };

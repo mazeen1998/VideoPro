@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Sound tests</title></head>
+<body style="background:#fff"><pre id="out">running</pre><canvas id="spec"></canvas>
+<script type="module">
+import { makeClip, recordClip, Checks } from './kit.js';
+import { probe, addMedia, lib } from '/js/media/media.js';
+import { read, peaks, presence, RATE, level } from '/js/media/pcm.js';
+import { beats } from '/js/media/beat.js';
+import { PATTERNS, rhythm, hits } from './rhythms.js';
+import { mix, once } from '/js/audio/mixer.js';
+import { MUSIC, SFX, renderTrack } from '/js/audio/synth.js';
+import { FFT, VOICES } from '/js/audio/dsp.js';
+import { newProject, newClip, srcAt, localAt, clipDur, setEnds } from '/js/core/project.js';
+import { wavBlob } from '/js/export/mp4mux.js';
+const T = window.T = new Checks(), only = new URLSearchParams(location.search).get('only');
+const rms = (x, a = 0, b = x.length) => { let s = 0; for (let i = a; i < b; i++) s += x[i] * x[i]; return Math.sqrt(s / Math.max(1, b - a)); };
+/* strongest tone in a stretch of sound */
+const pitchOf = (x, at) => { const N = 8192, f = new FFT(N), re = new Float32Array(N), im = new Float32Array(N); for (let i = 0; i < N; i++) re[i] = (x[at + i] || 0) * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / N)); f.run(re, im); let b = 0, m = 0; for (let k = 2; k < N / 2; k++) { const e = re[k] ** 2 + im[k] ** 2; if (e > m) { m = e; b = k; } } return b * RATE / N; };
+const onset = (x, from = 0) => { for (let i = from; i < x.length; i++) if (Math.abs(x[i]) > 0.06) return i / RATE; return -1; };
+const wav = (secs, f, rate = 44100) => { const n = Math.round(secs * rate), a = new Float32Array(n); for (let i = 0; i < n; i++) a[i] = f(i / rate); return new File([wavBlob(a, a, rate)], 'tone.wav', { type: 'audio/wav' }); };
+try {
+  if (!only || only === 'read') {
+    const m = await addMedia(await probe(await makeClip({ secs: 5 })), { save: false });
+    const [l] = await read(m, 0, RATE * 5);
+    const on = [0, 1, 2, 3, 4].map(s => onset(l, Math.max(0, Math.round((s - 0.2) * RATE)))); T.is('beeps in our MP4 start on the second', on.every((v, i) => Math.abs(v - i) < 0.012), on.map(v => v.toFixed(4)));
+    const [p] = await read(m, 95000, 3000), [q] = await read(m, 95000 - 500, 3500); let d = 0; for (let i = 0; i < 3000; i++) d = Math.max(d, Math.abs(p[i] - q[i + 500])); T.is('pieces join without a seam', d < 1e-6, d);
+    const w = await addMedia(await probe(wav(5, t => 0.5 * Math.sin(2 * Math.PI * 440 * t))), { save: false }), [a] = await read(w, 0, RATE * 5);
+    let e = 0; for (let i = 200; i < RATE * 4.9; i++) e = Math.max(e, Math.abs(a[i] - 0.5 * Math.sin(2 * Math.PI * 440 * i / RATE))); T.is('44.1 kHz to 48 kHz is exact', e < 0.004, 'largest error ' + e.toFixed(5));
+    const r = await addMedia(await probe(await recordClip({ type: 'video/webm;codecs=vp9,opus' })), { save: false }), [o] = await read(r, RATE, RATE); T.near('recorded webm tone', pitchOf(o, 4000), 440, 7, ' Hz');
+    const pk = await peaks(m); T.is('peaks', pk.length > 480 && level(pk[5]) > 0.3 && level(pk[50]) < 0.02, `${pk.length} values, beep ${level(pk[5]).toFixed(2)}, gap ${level(pk[50]).toFixed(3)}`);
+  }
+  if (!only || only === 'mix') {
+    const w = await addMedia(await probe(wav(12, t => (t % 1 < 0.5 ? 0.5 : 0.0) * Math.sin(2 * Math.PI * 440 * t), 48000)), { save: false }); w.rec.sound = true;
+    const P = c => Object.assign(newProject(), { items: [newClip('audio', { start: 0, media: w.id, in: 0, out: 8, ...c })] });
+    const get = async (c, s = 4) => (await mix(P(c), 0, RATE * s))[0];
+    let x = await get({}); T.near('plain volume', rms(x, 2000, 22000), 0.5 / Math.SQRT2, 0.01); T.is('plain silence', rms(x, 26000, 46000) < 1e-4);
+    x = await get({ vol: 0.5 }); T.near('half volume', rms(x, 2000, 22000), 0.25 / Math.SQRT2, 0.01);
+    x = await get({ speed: 2 }); T.near('double speed keeps pitch', pitchOf(x, 2000), 440, 8, ' Hz'); T.near('double speed: second beep', onset(x, 16000), 0.5, 0.03, 's');
+    x = await get({ speed: 2, pitch: false }); T.near('tape style double speed raises pitch', pitchOf(x, 1000), 880, 12, ' Hz');
+    x = await get({ speed: 0.5 }); T.near('half speed keeps pitch', pitchOf(x, 9000), 440, 8, ' Hz'); T.near('half speed: second beep', onset(x, 60000), 2, 0.05, 's');
+    x = await get({ voice: 'chip' }); T.near('chipmunk pitch', pitchOf(x, 6000), 440 * 1.62, 15, ' Hz'); T.near('chipmunk keeps time', onset(x, 36000), 1, 0.03, 's');
+    x = await get({ voice: 'giant' }); T.near('giant pitch', pitchOf(x, 6000), 440 * 0.58, 12, ' Hz');
+    x = await get({ rev: { media: 'x', a: 0, b: 8 } }); T.near('reversed: sound begins', onset(x, 100), 0.5, 0.01, 's');
+    const cv = [[0, 1], [0.5, 4], [1, 1]], c = newClip('audio', { in: 0, out: 8, curve: cv }), dd = clipDur(c); let worst = 0; for (let t = 0; t <= dd; t += 0.05) worst = Math.max(worst, Math.abs(localAt(c, srcAt(c, t)) - t)); T.is('speed curve maps both ways', worst < 1e-3 && Math.abs(srcAt(c, dd) - 8) < 1e-6, `length ${dd.toFixed(2)}s, worst ${worst.toExponential(1)}`);
+    const half = localAt(c, 3), A = { ...c }, B = { ...c }; setEnds(A, 0, 3); setEnds(B, 3, 8); T.near('cut curve keeps total length', clipDur(A) + clipDur(B), dd, 0.002, 's'); T.near('cut curve first part', clipDur(A), half, 0.002, 's');
+    x = await get({ curve: cv }, 3); T.near('speed curve keeps pitch', pitchOf(x, 1500), 440, 10, ' Hz');
+    x = await get({ fadeIn: 1, fadeOut: 0 }); T.is('fade in', rms(x, 0, 4000) < 0.05 && rms(x, 48000, 70000) > 0.33);
+    const two = newProject(); two.items = [newClip('audio', { start: 0, media: w.id, in: 0, out: 4 }), newClip('audio', { start: 0, lane: 1, media: w.id, in: 0, out: 4, vol: 0.4, duck: 1 })]; const y = (await mix(two, 0, RATE * 2))[0]; T.is('ducking lowers the music', rms(y, 9000, 20000) < 0.5 / Math.SQRT2 * 1.12, rms(y, 9000, 20000));
+    // split clips must play exactly like the uncut one
+    const v = newProject(); const s1 = await addMedia(await probe(wav(6, t => 0.4 * Math.sin(2 * Math.PI * 200 * t), 48000)), { save: false }); s1.rec.sound = true; const cl = (i, o) => Object.assign(newClip('video', { media: s1.id, in: i, out: o })); v.main = [cl(0, 2), cl(2, 6)]; const u = newProject(); u.main = [cl(0, 6)]; const m1 = (await mix(v, 1.5, RATE))[0], m2 = (await mix(u, 1.5, RATE))[0]; let df = 0; for (let i = 0; i < RATE; i++) df = Math.max(df, Math.abs(m1[i] - m2[i])); T.is('a cut in one clip is inaudible', df < 1e-3, df.toExponential(1));
+    const ns = await addMedia(await probe(wav(8, t => (Math.random() - 0.5) * 0.08 + (t > 3 && t < 5 ? 0.4 * Math.sin(2 * Math.PI * 700 * t) : 0), 48000)), { save: false }); ns.rec.sound = true; const n0 = newProject(); n0.items = [newClip('audio', { start: 0, media: ns.id, in: 0, out: 8 })]; const n1 = JSON.parse(JSON.stringify(n0)); n1.items[0].dn = 0.8; n1.items[0].id = 'dn'; const b0 = (await mix(n0, 1.5, RATE))[0], b1 = (await mix(n1, 1.5, RATE))[0], g1 = (await mix(n1, 3.5, RATE))[0]; T.is('noise reduction', rms(b1) < rms(b0) * 0.35 && rms(g1) > 0.24, `noise ${(20 * Math.log10(rms(b1) / rms(b0))).toFixed(1)} dB, voice level ${rms(g1).toFixed(3)} of 0.283`);
+    const bad = []; for (const vv of VOICES) { const z = await get({ voice: vv.id }, 1.5); const q = rms(z); if (!(q > 0.02 && q < 0.8) || z.some(k => !isFinite(k))) bad.push(vv.id + ' ' + q); } T.is(VOICES.length + ' voices all sound', !bad.length, bad);
+  }
+  if (!only || only === 'synth') {
+    const t0 = performance.now(), bad = [], info = [];
+    const all = await Promise.all([...MUSIC, ...SFX].map(async m => [m, await once({ do: 'synth', track: m.id, rate: RATE })]));
+    for (const [m, r] of all) { const q = rms(r.l), pk = r.l.reduce((a, b) => Math.max(a, Math.abs(b)), 0); if (!(q > 0.004) || !isFinite(q) || pk > 1) bad.push(m.id + ' ' + q + ' ' + pk); if (m.play) info.push(`${m.id} ${(r.l.length / RATE).toFixed(0)}s ${(20 * Math.log10(q)).toFixed(0)}dB`); }
+    T.is(`${MUSIC.length} tracks and ${SFX.length} effects are made`, !bad.length, bad.length ? bad : `${((performance.now() - t0) / 1000).toFixed(1)} s in all; ` + info.join(', '));
+    window.tracks = all;
+    // the beats must fall where the music has them, not just be as many: the built-in tracks, then made-up rhythms, steady and with a drifting speed
+    const say = [], wrong = [], open = async (id, l, r) => addMedia(await probe(new File([wavBlob(l, r, RATE)], id + '.wav')), { save: false });
+    let strict = true; const look = async (id, m, real, bars, bpm) => { const b = await beats(m), h = hits(b.beats, real), one = b.beats.filter((_, i) => i % 4 === b.one), bar = one.filter(t => bars.some(x => Math.abs(x - t) < 0.07)).length / Math.max(1, one.length); say.push(`${id} ${b.bpm}/${bpm} ${Math.round(h * 100)}%${bar > 0.45 ? '' : ' (bars not)'}`); if (h < 0.95 || (strict && bar <= 0.45)) wrong.push(id); };
+    for (const [m, r] of all) if (m.play) { const bpm = m.d.bpm, n = Math.ceil(r.l.length / RATE * bpm / 60), real = Array.from({ length: n }, (_, i) => i * 60 / bpm); await look(m.id, await open(m.id, r.l, r.r), real, real.filter((_, i) => i % 4 === 0), bpm); }
+    T.is(`beats of the ${say.length} tracks`, !wrong.length, (wrong.length ? 'wrong: ' + wrong.join(', ') + '; ' : '') + say.splice(0).join(', ')); wrong.length = 0;
+    strict = false; for (const id of Object.keys(PATTERNS)) for (const drift of [0, 0.02]) { const q = rhythm(id, { drift, secs: drift ? 60 : 40 }); await look(id + (drift ? ' drifting' : ''), await open(id, q.x, q.x), q.beats, q.bars, q.bpm); }
+    T.is(`beats of ${say.length} rhythms, half of them with a drifting speed`, !wrong.length, (wrong.length ? 'wrong: ' + wrong.join(', ') + '; ' : '') + say.join(', '));
+    const none = await beats(await open('hiss', Float32Array.from({ length: RATE * 20 }, () => (Math.random() - 0.5) * 0.3), Float32Array.from({ length: RATE * 20 }, () => (Math.random() - 0.5) * 0.3))), nil = await beats(await open('short', new Float32Array(RATE * 2), new Float32Array(RATE * 2))); T.is('no beats in hiss or in two silent seconds', !none.beats.length && !nil.beats.length, `${none.beats.length}, ${nil.beats.length}`);
+  }
+} catch (e) { T.is('no crash', false, e.stack); }
+document.getElementById('out').textContent = T.text(); window.done = T.text();
+</script></body></html>

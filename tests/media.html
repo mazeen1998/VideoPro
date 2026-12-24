@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Media tests</title></head>
+<body><pre id="out">running</pre>
+<script type="module">
+import { makeClip, recordClip, readNumber, Checks } from './kit.js';
+import { BlobSource, Cached } from '/js/media/reader.js';
+import { readMp4 } from '/js/media/mp4.js';
+import { readWebm } from '/js/media/webm.js';
+import { FrameCursor } from '/js/media/frames.js';
+const T = window.T = new Checks();
+const open = async (f, webm) => { const r = new Cached(new BlobSource(f)); return { r, m: await (webm ? readWebm : readMp4)(r) }; };
+try {
+  for (const [name, codec] of [['h264', 'avc1.640028'], ['hevc', 'hvc1.1.6.L120.B0']]) {
+    const f = await makeClip({ codec, secs: 4, gop: 25 });
+    const { r, m } = await open(f), v = m.tracks.find(t => t.type === 'video'), a = m.tracks.find(t => t.type === 'audio');
+    T.is(name + ' tracks', v && a, `${v?.codec} ${v?.dw}x${v?.dh} ${v?.fps}fps, ${a?.codec} ${a?.rate}Hz`);
+    T.is(name + ' picture count', v.n === 120, v.n); T.near(name + ' length', v.end, 4, 0.02, 's');
+    const cur = new FrameCursor(v, r);
+    let bad = [];
+    for (const i of [0, 1, 2, 60, 61, 30, 119, 118, 5, 100, 24, 25, 26]) { const p = await cur.exact(i / 30 + 0.001); const n = readNumber(p, p.displayWidth, p.displayHeight); if (n !== i) bad.push([i, n]); }
+    T.is(name + ' jumps land on the exact picture', !bad.length, bad);
+    bad = []; const t0 = performance.now();
+    for (let i = 0; i < 120; i++) { const p = await cur.exact(i / 30 + 0.001); const n = readNumber(p, p.displayWidth, p.displayHeight); if (n !== i) bad.push([i, n]); }
+    T.is(name + ' plays through in order', !bad.length, bad.length ? bad : `${Math.round(120 / ((performance.now() - t0) / 1000))} pictures a second`);
+    await cur.prime(0); const st = performance.now(); let lag = 0, seen = 0;
+    while (performance.now() - st < 1500) { const t = (performance.now() - st) / 1000, p = cur.advance(t); const n = readNumber(p, p.displayWidth, p.displayHeight); lag = Math.max(lag, Math.floor(t * 30) - n); seen++; await new Promise(q => setTimeout(q, 16)); }
+    T.is(name + ' keeps up in real time', lag <= 2 && seen > 20, `worst lag ${lag} pictures over ${seen} refreshes`);
+    cur.close();
+    const el = document.createElement('video'); el.muted = true; el.src = URL.createObjectURL(f);
+    await new Promise((ok, no) => { el.onloadeddata = ok; el.onerror = () => no(new Error('video element refused ' + name)); });
+    T.near(name + ' file opens in an ordinary player', el.duration, 4, 0.06, 's');
+  }
+  for (const [name, type, webm] of [['recorded webm vp9', 'video/webm;codecs=vp9,opus', 1], ['recorded webm vp8', 'video/webm;codecs=vp8,opus', 1], ['recorded mp4', 'video/mp4;codecs=avc1.640028,mp4a.40.2', 0], ['recorded mkv', 'video/x-matroska;codecs=avc1', 1]]) {
+    const f = await recordClip({ type });
+    const { r, m } = await open(f, webm), v = m.tracks.find(t => t.type === 'video'), a = m.tracks.find(t => t.type === 'audio');
+    T.is(name + ' tracks', v && a, `${v?.codec} ${v?.n} pictures ${v?.end.toFixed(2)}s, ${a?.codec} ${a?.n} packets ${a?.end.toFixed(2)}s${m.fragmented ? ', fragmented' : ''}`);
+    const cur = new FrameCursor(v, r); let last = -1, bad = 0, n = 0;
+    for (let t = 0; t < v.end; t += 0.1) { const p = await cur.exact(t), k = readNumber(p, p.displayWidth, p.displayHeight); if (k < last) bad++; last = k; n++; }
+    T.is(name + ' pictures in order', !bad && last > 30, `${n} reads, last number ${last}`); cur.close();
+    const dec = new Promise(async ok => { let frames = 0; const d = new AudioDecoder({ output: x => { frames += x.numberOfFrames / x.sampleRate; x.close(); }, error: e => ok(e.message) }); d.configure({ codec: a.codec, sampleRate: a.rate, numberOfChannels: a.ch, ...(a.desc ? { description: a.desc } : {}) }); for (let i = 0; i < a.n; i++) d.decode(new EncodedAudioChunk({ type: 'key', timestamp: a.us[i], data: await r.read(a.off[i], a.size[i]) })); await d.flush(); ok(frames); });
+    const s = await dec; T.is(name + ' sound decodes', typeof s === 'number' && Math.abs(s - a.end) < 0.25, s);
+  }
+} catch (e) { T.is('no crash', false, e.stack); }
+document.getElementById('out').textContent = T.text(); window.done = T.text();
+</script></body></html>

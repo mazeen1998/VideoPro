@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Picture tests</title><style>body{margin:0;background:#222;color:#ddd;font:12px sans-serif}canvas{display:block}pre{margin:4px}</style></head>
+<body><pre id="out">running</pre><canvas id="sheet"></canvas>
+<script type="module">
+import { Compositor } from '/js/render/compositor.js';
+import { GL } from '/js/render/gl.js';
+import { FX, fxProgram } from '/js/render/fx.js';
+import { TRANS, transProgram } from '/js/render/transitions.js';
+import { FILTERS } from '/js/render/filters.js';
+import { layerProgram, placeProgram, BLENDS, MASKS, BLUR, COPY, FILL, GRADIENT, SHADOW } from '/js/render/shaders.js';
+import { TEXT_STYLES, CAPTION_STYLES, TITLES, TX } from '/js/render/text.js';
+import { SHAPES, ANIMATED } from '/js/render/stickers.js';
+import { ANIM_IN, ANIM_LOOP, TEXT_IN, TEXT_LOOP } from '/js/render/anim.js';
+import { newProject, newClip, describe } from '/js/core/project.js';
+const q = new URLSearchParams(location.search), kind = q.get('sheet') || 'compile', from = +(q.get('from') || 0), out = document.getElementById('out');
+
+/* a scene with sky, sun, hills, a figure and colour patches */
+function scene(w, h, v = 0) {
+  const c = new OffscreenCanvas(w, h), x = c.getContext('2d'), g = x.createLinearGradient(0, 0, 0, h);
+  if (!v) { g.addColorStop(0, '#2f6fb8'); g.addColorStop(0.6, '#f2c48d'); g.addColorStop(1, '#f6e2c0'); } else { g.addColorStop(0, '#1b2340'); g.addColorStop(1, '#7a3b6b'); }
+  x.fillStyle = g; x.fillRect(0, 0, w, h);
+  x.fillStyle = v ? '#f5f0d8' : '#fff4c8'; x.beginPath(); x.arc(w * 0.74, h * 0.28, h * 0.1, 0, 7); x.fill();
+  for (const [col, y, a] of v ? [['#28305c', 0.62, 0.05], ['#171b38', 0.76, 0.07]] : [['#5d8f62', 0.62, 0.06], ['#2f6b43', 0.76, 0.05]]) { x.fillStyle = col; x.beginPath(); x.moveTo(0, h); for (let i = 0; i <= 40; i++) x.lineTo(w * i / 40, h * (y + a * Math.sin(i * 0.4 + y * 20))); x.lineTo(w, h); x.fill(); }
+  x.fillStyle = '#e0a987'; x.beginPath(); x.ellipse(w * 0.36, h * 0.43, h * 0.095, h * 0.12, 0, 0, 7); x.fill(); x.fillStyle = '#3a241b'; x.beginPath(); x.ellipse(w * 0.36, h * 0.35, h * 0.105, h * 0.065, 0, 0, 7); x.fill();
+  x.fillStyle = v ? '#e8b13a' : '#c8323c'; x.beginPath(); x.roundRect(w * 0.36 - h * 0.17, h * 0.56, h * 0.34, h * 0.5, h * 0.08); x.fill();
+  x.fillStyle = '#222'; x.beginPath(); x.arc(w * 0.36 - h * 0.035, h * 0.42, h * 0.011, 0, 7); x.arc(w * 0.36 + h * 0.035, h * 0.42, h * 0.011, 0, 7); x.fill();
+  ['#d33', '#e93', '#ed3', '#3b5', '#3cc', '#36d', '#93d', '#fff', '#888', '#111'].forEach((k, i) => { x.fillStyle = k; x.fillRect(w * 0.55 + i * w * 0.042, h * 0.88, w * 0.04, h * 0.08); });
+  return c;
+}
+const CW = +(q.get('w') || 240), CH = +(q.get('h') || 135), cv = new OffscreenCanvas(CW, CH), comp = new Compositor(cv, { keep: true });
+const A = scene(CW * 2, CH * 2, 0), B = scene(CW * 2, CH * 2, 1), ta = comp.g.upload(null, A, CW * 2, CH * 2), tb = comp.g.upload(null, B, CW * 2, CH * 2);
+const pics = { get: it => ({ tex: it.c.media === 'b' ? tb : ta, w: CW * 2, h: CH * 2, rot: 0 }), image: () => ({ tex: tb, w: CW * 2, h: CH * 2, rot: 0 }) };
+const P = over => Object.assign(newProject({ w: 1920, h: 1080 }), over);
+const clip = (o = {}) => newClip('video', { media: 'a', in: 0, out: 4, ...o });
+const show = (p, t) => { comp.render(p, describe(p, t), pics); return cv; };
+const cells = [], add = (name, p, t) => cells.push([name, p, t]);
+const base = () => P({ main: [clip()] });
+const overlay = (it, t) => { const p = base(); p.items.push(it); return p; };
+
+if (kind === 'fx') FX.forEach(f => add(f.name, P({ main: [clip({ fx: [{ id: f.id, k: f.k, s: 1 }] })] }), 1.03));
+if (kind === 'fxitem') FX.slice(0, 12).forEach(f => add(f.name, overlay(newClip('fx', { start: 0, dur: 4, fx: [{ id: f.id }] })), 1.03));
+if (kind === 'filters') FILTERS.forEach(f => add(f.name, P({ main: [clip({ filter: { id: f.id, k: 1 } })] }), 1));
+if (kind === 'trans') { const at = +(q.get('p') || 0.4); TRANS.forEach(x => add(x.name, P({ main: [clip({ trans: { id: x.id, d: 1 } }), clip({ media: 'b' })] }), 3.5 + at)); }
+if (kind === 'text') [...TEXT_STYLES, ...CAPTION_STYLES].forEach(s => add(s.name, overlay(newClip('text', { start: 0, dur: 4, text: 'Hello there', tx: { ...TX, size: 0.17, ...s.tx, size: (s.tx.size || 0.085) * 1.9 }, words: [{ t: 0, d: 0.6 }, { t: 0.6, d: 2 }] })), 1.3));
+if (kind === 'titles') TITLES.forEach(T => { const p = base(); T.parts.forEach((q0, i) => { const st = TEXT_STYLES.find(s => s.id === q0.style); p.items.push(newClip('text', { lane: i, start: (q0.pose.at || 0) * T.dur, dur: (q0.pose.len || 1) * T.dur, text: q0.text, x: q0.pose.x || 0, y: q0.pose.y || 0, rot: q0.pose.rot || 0, tx: { ...TX, ...st.tx, ...q0.over } })); }); add(T.name, p, T.dur * 0.55); });
+if (kind === 'textanim') { for (const a of TEXT_IN) add(a.name, overlay(newClip('text', { start: 0, dur: 4, text: 'Words come alive', tx: { ...TX, size: 0.15 }, aIn: { id: a.id, d: a.d } })), a.d * 0.5); for (const a of TEXT_LOOP) add(a.name, overlay(newClip('text', { start: 0, dur: 4, text: 'Words come alive', tx: { ...TX, size: 0.15 }, aLoop: { id: a.id } })), 1.2); for (const arc of [0.3, 0.6, 1, -0.3, -0.6, -1]) add('bend ' + arc, overlay(newClip('text', { start: 0, dur: 4, text: 'Bent around nicely', tx: { ...TX, size: 0.12, arc } })), 1); for (const s of ['مرحبا بالعالم', 'नमस्ते दुनिया', 'வணக்கம் உலகம்', '你好，世界']) { add(s, overlay(newClip('text', { start: 0, dur: 4, text: s, tx: { ...TX, size: 0.2 }, aIn: { id: 'lrise', d: 1 } })), 0.55); add('done', overlay(newClip('text', { start: 0, dur: 4, text: s, tx: { ...TX, size: 0.2 } })), 2); } }
+if (kind === 'anim') { for (const a of ANIM_IN) add(a.name, P({ main: [newClip('color', { dur: 4, color: '#20242c' })], items: [clip({ start: 0, scale: 0.6, aIn: { id: a.id, d: 1 } })] }), 0.4); for (const a of ANIM_LOOP) add(a.name, P({ main: [newClip('color', { dur: 4, color: '#20242c' })], items: [clip({ start: 0, scale: 0.6, aLoop: { id: a.id, s: 1 } })] }), 1.15); }
+if (kind === 'stickers') [...SHAPES, ...ANIMATED].forEach(s => add(s.name, overlay(newClip('sticker', { start: 0, dur: 4, st: { kind: 'art', id: s.id, size: 0.7 } })), 0.62));
+if (kind === 'layers') {
+  const it = o => overlay(clip({ media: 'b', start: 0, scale: 0.6, ...o }));
+  for (const [id, n] of BLENDS) add('blend ' + n, it({ blend: id, scale: 0.8 }), 1);
+  for (const m of MASKS.slice(1, 7)) add('mask ' + m, it({ mask: { kind: m, x: 0, y: 0, w: 0.6, h: 0.6, soft: 0.02 } }), 1);
+  add('mask soft inv', it({ mask: { kind: 'circle', w: 0.6, h: 0.6, soft: 0.4, inv: true } }), 1); add('rounded line shadow', it({ rot: 12, style: { r: 0.3, line: 0.2, lc: '#ffffff', sh: 0.8 } }), 1);
+  add('turned', it({ rot: 30 }), 1); add('flip crop', it({ flipX: true, crop: [0.2, 0, 0.2, 0.3] }), 1); add('half see-through', it({ op: 0.5 }), 1);
+  add('key red', it({ key: { color: '#e8b13a', sim: 0.4, smooth: 0.1, spill: 0.5 } }), 1);
+  for (const [k, v] of [['ex', 0.6], ['ex', -0.6], ['br', 0.6], ['co', 0.7], ['co', -0.7], ['hi', 1], ['hi', -1], ['sh', 1], ['sh', -1], ['wh', 1], ['bl', -1], ['wa', 0.8], ['wa', -0.8], ['ti', 0.8], ['sa', 1], ['sa', -1], ['vi', 1], ['hu', 0.5], ['fa', 1], ['ve', 0.8], ['gr', 0.8], ['sp', 1], ['cl', 1]]) add(k + ' ' + v, P({ main: [clip({ adj: { [k]: v } })] }), 1);
+  add('hsl blue to purple', P({ main: [clip({ hsl: [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [1, 0.4, 0], [0, 0, 0], [0, 0, 0]] })] }), 1); add('hsl red gone', P({ main: [clip({ hsl: [[0, -1, 0]] })] }), 1);
+  add('curves', P({ main: [clip({ curves: { m: [[0, 0], [0.25, 0.1], [0.75, 0.9], [1, 1]], b: [[0, 0.2], [1, 0.8]] } })] }), 1);
+  add('blur background', P({ bg: { type: 'blur', k: 0.5 }, main: [clip({ crop: [0.3, 0, 0.3, 0] })] }), 1); add('gradient background', P({ bg: { type: 'grad', color: '#ff5a3c', color2: '#5a2bff', ang: 45 }, main: [clip({ scale: 0.7 })] }), 1); add('picture background', P({ bg: { type: 'image', media: 'b' }, main: [clip({ scale: 0.6 })] }), 1);
+  add('adjust layer', overlay(newClip('adjust', { start: 0, dur: 4, adj: { sa: -1, co: 0.4 } })), 1); add('filter layer', overlay(newClip('filter', { start: 0, dur: 4, filter: { id: 'tealor' } })), 1);
+}
+if (kind === 'compile') {
+  const bad = [], t0 = performance.now(), g = comp.g, tr = (n, f) => { try { g.program(f); } catch (e) { bad.push(n + ': ' + e.message.split('\n').slice(0, 3).join(' | ')); } };
+  for (const [n, f] of [['blur', BLUR], ['copy', COPY], ['fill', FILL], ['gradient', GRADIENT], ['shadow', SHADOW]]) tr(n, f);
+  FX.forEach(f => tr('fx ' + f.id, fxProgram(f))); TRANS.forEach(x => tr('trans ' + x.id, transProgram(x)));
+  const L = ['cut', 'key', 'adj', 'sharp', 'clar', 'hsl', 'curves', 'lut', 'lut2', 'mix']; for (const l of L) tr('layer ' + l, layerProgram({ taps: 1, [l]: true })); tr('layer all', layerProgram(Object.fromEntries([['taps', 3], ...L.map(l => [l, true])])));
+  for (const b of BLENDS) tr('blend ' + b[0], placeProgram({ blend: b[0] === 'normal' ? undefined : b[0] })); tr('place all', placeProgram({ mask: true, edge: true, wipe: true, blend: 'soft' }));
+  out.textContent = `${FX.length} effects, ${TRANS.length} transitions, ${FILTERS.length} filters, ${BLENDS.length} blends; ${Math.round(performance.now() - t0)} ms to build\n${bad.length ? bad.join('\n') : 'all programs build'}`;
+} else {
+  const cols = +(q.get('cols') || 6), S = document.getElementById('sheet'), list = cells.slice(from, from + +(q.get('n') || 36)); S.width = cols * (CW + 4); S.height = Math.ceil(list.length / cols) * (CH + 18);
+  const x = S.getContext('2d'); x.fillStyle = '#222'; x.fillRect(0, 0, S.width, S.height); x.font = '11px sans-serif';
+  const errs = [], t0 = performance.now();
+  list.forEach(([n, p, t], i) => { const X = (i % cols) * (CW + 4), Y = Math.floor(i / cols) * (CH + 18); try { comp.size(CW, CH); x.drawImage(show(p, t), X, Y); } catch (e) { errs.push(n + ': ' + e.message.slice(0, 300)); } x.fillStyle = '#ddd'; x.fillText(n, X + 2, Y + CH + 12); });
+  const e = comp.g.gl.getError();
+  out.textContent = `${kind}: ${cells.length} cells, ${Math.round(performance.now() - t0)} ms, surfaces in use ${comp.g.live}, gl error ${e}${errs.length ? '\n' + errs.join('\n') : ''}`;
+}
+window.done = out.textContent;
+</script></body></html>
