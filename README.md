@@ -45,7 +45,7 @@ Both files are on this repository's **Releases** page. They are too large to kee
 
 ## For developers
 
-One app in two shells. No packages to install, no build step for the shared part.
+One app in two shells. No packages to install, no build step for the shared part. `HANDOFF.md` has the current state, how the code works, what to watch out for and the open points.
 
 | Folder | |
 |---|---|
