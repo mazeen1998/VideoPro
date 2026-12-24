@@ -83,3 +83,7 @@ powershell -ExecutionPolicy Bypass -File tests\windows.ps1 -Jobs "edit:edit+touc
 **Signing the Android app.** `android\build.ps1` uses the debug key in `%USERPROFILE%\.android\debug.keystore`. Keep that file: an update signed with another key can't replace the installed app. Use `-Key` and `-Alias` for a key of your own. The Play Store also asks for an App Bundle and a newer target level than 34, which this script does not make.
 
 **Parts made by others** are listed in `web\licences.txt`: Whisper (OpenAI), ONNX Runtime Web (Microsoft), Transformers.js (Hugging Face), MediaPipe (Google).
+
+## License
+
+VideoPro's own code is released under the MIT License; see `LICENSE`. It comes without warranty of any kind. The parts made by others, in `web\lib\` and `web\models\`, are not covered by it: they keep the licences listed in `web\licences.txt`.
