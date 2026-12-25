@@ -56,12 +56,12 @@ function units(M, by) {
   const x = pen(), { t, px } = M, out = [];
   x.font = fontCss(t, px); x.letterSpacing = (t.ls || 0) * px + 'px';
   M.rows.forEach((r, li) => {
-    if (by === 'line') { out.push({ s: r.s, x: r.x, w: r.w, y: r.y, li, wi: r.ws[0]?.i }); return; }
+    if (by === 'line') { out.push({ s: r.s, x: r.x, w: r.w, y: r.y, li, wi: r.ws[0]?.i, rtl: r.rtl }); return; }
     let done = '';
     for (const w of r.ws) {
       const bare = w.s.trimEnd(), a = x.measureText(done).width, ww = x.measureText(bare).width;
       const wx = r.rtl ? r.x + r.w - a - ww : r.x + a;
-      if (by === 'word' || M.joined) out.push({ s: bare, x: wx, w: ww, y: r.y, li, wi: w.i });
+      if (by === 'word' || M.joined) out.push({ s: bare, x: wx, w: ww, y: r.y, li, wi: w.i, rtl: r.rtl });
       else { let p = ''; for (const ch of letters(bare)) { const b = x.measureText(p).width; p += ch; out.push({ s: ch, x: wx + b, w: x.measureText(p).width - b, y: r.y, li, wi: w.i }); } }
       done += w.s;
     }
@@ -82,11 +82,12 @@ export function textPhase(c, lt, dur) {
 }
 
 /* draws on a canvas and returns { w, h }: the size on the video canvas, W by H pixels */
-export function drawText(cv, c, W, H, scale, lt, dur) {
+const LONGEST = 8192, MOST = 3.2e7;                                          // a canvas, and a texture, can't be larger everywhere
+export function drawText(cv, c, W, H, scale, lt, dur, less = 1) {
   if (!c.tx?.font) c = { ...c, tx: { ...TX, ...c.tx } };
   const t = c.tx, side = Math.min(W, H);
   let px = Math.max(4, t.size * side * scale);
-  const over = Math.max(1, px / 700); px /= over;                           // a very large title is drawn smaller and enlarged
+  const over = Math.max(1, px / 700) * less; px /= over;                    // a very large title, or a very long text, is drawn smaller and enlarged
   const M = measure(c, px, W * scale / over), em = px;
   const st = t.stroke?.w ? t.stroke.w * em : 0, st2 = t.stroke2?.w ? t.stroke2.w * em : 0, sh = t.shadow, glow = t.glow ? t.glow.r * em : 0;
   const box = t.box, bp = box ? (box.pad ?? 0.28) * em : 0, arc = t.arc || 0;
@@ -98,7 +99,8 @@ export function drawText(cv, c, W, H, scale, lt, dur) {
   let R = 0, bend = 0;
   if (Math.abs(arc) > 0.02) { const ang = arc * Math.PI * 1.7; R = M.width / Math.abs(ang); bend = Math.abs(ang) > Math.PI ? R * 2 : R * (1 - Math.cos(ang / 2)); }
   const bw = R ? Math.min(M.width, 2 * R) + M.height * 2 : M.width, bh = M.height + bend;
-  const w = Math.ceil(bw + (pad + extra) * 2), h = Math.ceil(bh + (pad + extra) * 2);
+  const w = Math.ceil(bw + (pad + extra) * 2), h = Math.ceil(bh + (pad + extra) * 2), big = Math.max(w / LONGEST, h / LONGEST, Math.sqrt(w * h / MOST));
+  if (big > 1 && less < 40) return drawText(cv, c, W, H, scale, lt, dur, less * big * 1.03);
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
   const x = cv.getContext('2d');
   x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, w, h);
@@ -117,7 +119,8 @@ export function drawText(cv, c, W, H, scale, lt, dur) {
 
   /* outline and shadow go under every letter before any letter is filled, so neighbours don't cut into each other */
   const paint = (list) => {
-    const each = fn => { for (const u of list) { x.save(); if (u.op !== undefined) x.globalAlpha *= clamp(u.op, 0, 1); if (u.place) u.place(); fn(u); x.restore(); } };
+    const each = fn => { for (const u of list) { x.save(); x.direction = u.rtl ? 'rtl' : 'ltr';                    // puts the full stop on the right side in Arabic and Hebrew
+      if (u.op !== undefined) x.globalAlpha *= clamp(u.op, 0, 1); if (u.place) u.place(); fn(u); x.restore(); } };
     if (sh) each(u => { x.shadowColor = rgba(sh.c, sh.op ?? 0.6); x.shadowBlur = sh.b * em; x.shadowOffsetX = sh.x * em; x.shadowOffsetY = sh.y * em; x.fillStyle = sh.c; if (st) { x.lineWidth = (st + st2) * 2; x.strokeStyle = sh.c; x.strokeText(u.s, u.x, u.y); } x.fillText(u.s, u.x, u.y); });
     if (glow) for (const k of [1, 0.45]) each(u => { x.shadowColor = t.glow.c; x.shadowBlur = glow * k * 1.6; if (t.hollow) { x.lineWidth = Math.max(1, st * 2); x.strokeStyle = t.glow.c; x.strokeText(u.s, u.x, u.y); x.strokeText(u.s, u.x, u.y); return; } x.fillStyle = t.glow.c; x.fillText(u.s, u.x, u.y); x.fillText(u.s, u.x, u.y); });
     if (st2) each(u => { x.lineWidth = (st + st2) * 2; x.strokeStyle = t.stroke2.c; x.strokeText(u.s, u.x, u.y); });

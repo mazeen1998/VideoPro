@@ -6,7 +6,7 @@
   const say = text => call('report', { text }), ok = (name, good, note = '') => { if (!good) bad++; return say(`${good ? 'ok  ' : 'FAIL'} ${name}${note !== '' ? '  [' + note + ']' : ''}`); }, shot = name => new Promise(r => { onHost('shot', r); call('shot', { name }); }), n1 = v => Math.round(v * 10) / 10;
   const errors = []; addEventListener('error', e => errors.push(e.message)); addEventListener('unhandledrejection', e => errors.push(String(e.reason?.stack || e.reason))); addEventListener('securitypolicyviolation', e => errors.push('blocked by the policy: ' + e.violatedDirective + ' ' + e.blockedURI));
   window.SHOT = shot; window.HOST = call;
-  // host, files, edit:<names of tests in edit.js joined by +>, more:<names of tests in more.js>, added:, say: and ai: the same with their files
+  // host, files, edit:<names of tests in edit.js joined by +>, more:<names of tests in more.js>, added:, keep:, fixes:, say: and ai: the same with their files
   const list = (window.PARTS || 'host,files,edit:edit+touch+play+seek+jobs+save+export,ai:follow+cut+captions').split(','), parts = list.map(p => p.split(':')[0]), of = k => list.find(p => p.startsWith(k + ':')).split(':')[1].split('+');
   try {
     const { app, ed } = await T.ready(); await say(navigator.userAgent.match(/Edg\/[\d.]+/)?.[0] + ', ' + location.href);
@@ -34,6 +34,8 @@
     if (parts.includes('edit')) { await T.project(); await wait(500); await shot('editor.png'); await run('/tests/edit.js', ...of('edit')); }
     if (parts.includes('more')) await run('/tests/more.js', ...of('more'));
     if (parts.includes('added')) await run('/tests/added.js', ...of('added'));
+    if (parts.includes('keep')) await run('/tests/keep.js', ...of('keep'));
+    if (parts.includes('fixes')) await run('/tests/fixes.js', ...of('fixes'));
     if (parts.includes('say')) await run('/tests/say.js', ...of('say'));
     if (parts.includes('ai')) { await run('/tests/ai.js', ...of('ai')); await shot('ai.png'); }
     if (errors.length) { bad++; await say('ERRORS\n' + errors.join('\n')); }

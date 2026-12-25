@@ -8,7 +8,7 @@ import { describe, layout } from '../core/project.js';
 import { breathe } from '../core/util.js';
 import { mix } from '../audio/mixer.js';
 import { RATE } from '../media/pcm.js';
-import { Mp4Writer, wavBlob } from './mp4mux.js';
+import { Mp4Writer, wavHead, wavData } from './mp4mux.js';
 import { GifWriter } from './gifenc.js';
 import { PhoneSound, phone } from '../core/host.js';
 
@@ -61,7 +61,7 @@ export async function videoConfig(codec, w, h, fps, bitrate, prove = false) {
 /* [settings, kind, what makes it, samples to skip at the start]. AAC plays everywhere; Opus is the last resort */
 export async function audioConfig(bitrate) {
   const c = { codec: 'mp4a.40.2', sampleRate: RATE, numberOfChannels: 2, bitrate }, can = async x => { try { return (await AudioEncoder.isConfigSupported(x)).supported; } catch { return false; } };
-  let r; if (await can(c) && (r = await sings(AudioEncoder, c, 'aac'))) return [c, 'aac', AudioEncoder, RUNUP + r.lag];
+  let r; for (const b of new Set([bitrate, Math.min(bitrate, 192000), Math.min(bitrate, 128000)])) { const q = { ...c, bitrate: b }; if (await can(q)) { if (r = await sings(AudioEncoder, q, 'aac')) return [q, 'aac', AudioEncoder, RUNUP + r.lag]; break; } }          // Windows makes no AAC with more than 192 kbps
   if (PhoneSound.there() && (r = await sings(PhoneSound, c, 'phone aac'))) return [c, 'aac', PhoneSound, RUNUP + r.lag];
   const o = { ...c, codec: 'opus' }; return await can(o) ? [o, 'opus', AudioEncoder, 0] : null;
 }
@@ -140,13 +140,13 @@ export async function exportGif(p, o, { onProgress = () => {}, signal, env = {} 
 }
 export async function exportSound(p, kind, sink, { onProgress = () => {}, signal } = {}) {
   const L = layout(p), all = Math.round(L.total * RATE);
-  if (kind === 'wav') { const l = new Float32Array(all), r = new Float32Array(all); for (let s = 0; s < all; s += RATE) { if (signal?.aborted) throw new Stopped(); const k = Math.min(RATE, all - s), [a, b] = await mix(p, s / RATE, k); l.set(a, s); r.set(b, s); onProgress(s / all); } const w = wavBlob(l, r, RATE); await sink.write(0, new Uint8Array(await w.arrayBuffer())); return { size: w.size }; }
-  const aud = await audioConfig(256000); if (!aud) throw new Error('This device can’t make M4A sound. Choose WAV.'); const PRE = aud[1] === 'aac' ? RUNUP : 0, mux = new Mp4Writer(sink, { audio: { rate: RATE, ch: 2, codec: aud[1], delay: aud[3], bitrate: 256000 }, seconds: L.total }); let err = null, last = 0;
+  if (kind === 'wav') { await sink.write(0, wavHead(all, RATE)); for (let s = 0; s < all; s += RATE) { if (signal?.aborted) throw new Stopped(); const [a, b] = await mix(p, s / RATE, Math.min(RATE, all - s)); await sink.write(44 + s * 4, wavData(a, b)); onProgress(s / all); } return { size: 44 + all * 4 }; }         // written as it is made: an hour would fill the memory
+  const aud = await audioConfig(256000); if (!aud) throw new Error('This device can’t make M4A sound. Choose WAV.'); const PRE = aud[1] === 'aac' ? RUNUP : 0, mux = new Mp4Writer(sink, { audio: { rate: RATE, ch: 2, codec: aud[1], delay: aud[3], bitrate: aud[0].bitrate }, seconds: L.total }); let err = null, last = 0;
   const ae = new aud[2]({ error: e => { err = e; }, output: (c, m) => mux.addAudio(bytesOf(c), aud[1] === 'aac' ? 1024 : Math.round((c.duration || 20000) / 1e6 * RATE), m?.decoderConfig?.description) }); ae.configure(aud[0]);
   const feed = (l, r) => { const d = new Float32Array(l.length * 2); d.set(l); d.set(r, l.length); const a = new AudioData({ format: 'f32-planar', sampleRate: RATE, numberOfFrames: l.length, numberOfChannels: 2, timestamp: Math.round(last / RATE * 1e6), data: d }); last += l.length; ae.encode(a); a.close(); };
   if (PRE) feed(new Float32Array(PRE), new Float32Array(PRE));
   for (let s = 0; s < all; s += RATE) { if (err) throw err; if (signal?.aborted) throw new Stopped(); const k = Math.min(RATE, all - s), [l, r] = await mix(p, s / RATE, k); feed(l, r); onProgress(s / all); while (ae.encodeQueueSize > 20 && !err) await taken(ae); }
-  await ae.flush(); ae.close(); if (err) throw err; return { size: await mux.finish() };
+  await ae.flush(); ae.close(); if (err) throw err; return { size: await mux.finish(), sound: aud[1] };
 }
 export async function exportStill(p, t, w, h, type = 'image/png', env = {}) {
   const r = new Renderer(p, w, h, { ...env, keep: true });

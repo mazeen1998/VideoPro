@@ -62,8 +62,13 @@ export class Editor extends Emitter {
     this.p = p; this.sel.clear(); this.t = 0; this.past = []; this.future = []; changed(p); this.now = JSON.stringify(p); this.cover = p.cover;
     this.emit('open'); this.emit('select'); this.emit('change'); this.emit('history');
   }
-  async saveNow() { const p = this.p; if (!p) return; p.updated = Date.now(); if (this.cover) p.cover = this.cover; try { await store.put('projects', p.id, clone(p)); this.saved = true; this.emit('saved'); } catch (e) { this.emit('savefail', e); } }
-  close() { this.save.flush(); this.p = null; this.sel.clear(); }
+  /* the time and the cover go on the copy: on the project itself they would look like a change that can be undone. Gives back whether it worked */
+  async saveNow() {
+    const p = this.p, now = this.now; if (!p) return true; const q = { ...clone(p), updated: Date.now() }; if (this.cover) q.cover = this.cover;
+    try { await store.put('projects', p.id, q); this.failed = false; if (this.now === now) this.saved = true; this.emit('saved'); return true; } catch (e) { this.failed = true; this.emit('savefail', e); return false; }
+  }
+  /* moving pictures and short sounds are kept whole in memory, so they go with the project */
+  close() { this.save.flush(); this.p = null; this.failed = false; this.sel.clear(); for (const m of lib.values()) m.moving?.then(a => a?.frames.forEach(f => f.close?.()), () => {}); lib.clear(); }
 
   /* ---------- undo ---------- */
   touch() { changed(this.p); this.emit('change', 'live'); }
@@ -77,14 +82,14 @@ export class Editor extends Emitter {
   quietly(fn) { fn(this.p); changed(this.p); this.now = JSON.stringify(this.p); this.saved = false; this.save(); this.emit('change'); }
   edit(label, fn) { const r = fn(this.p); this.commit(label); return r; }
   prune() { const L = layout(this.p); let cut = false; for (const id of this.sel) if (!L.byId.has(id)) { this.sel.delete(id); cut = true; } if (this.t > L.total) this.seek(L.total); if (cut) this.emit('select'); }
-  /* files that were imported stay in the project whatever is undone */
-  step(from, to) { const e = from.pop(); if (!e) return null; to.push({ s: this.now, label: e.label }); const { bin, name } = this.p; this.p = JSON.parse(e.s); this.p.bin = [...new Set([...bin, ...this.p.bin])]; this.p.name = name; this.now = JSON.stringify(this.p); changed(this.p); this.saved = false; this.save(); this.prune(); this.emit('change'); this.emit('history'); return e.label; }
+  /* files that were imported stay in the project whatever is undone. 'step' tells the panels that a clip may now have other parts than they show */
+  step(from, to) { const e = from.pop(); if (!e) return null; to.push({ s: this.now, label: e.label }); const { bin, name } = this.p; this.p = JSON.parse(e.s); this.p.bin = [...new Set([...bin, ...this.p.bin])]; this.p.name = name; this.now = JSON.stringify(this.p); changed(this.p); this.saved = false; this.save(); this.prune(); this.emit('change'); this.emit('history'); this.emit('step'); return e.label; }
   undo() { return this.step(this.past, this.future); }
   redo() { return this.step(this.future, this.past); }
   /* a drag: every move starts again from how things were, so nothing adds up */
   begin() {
-    const base = JSON.stringify(this.p);
-    return { apply: fn => { this.p = JSON.parse(base); changed(this.p); const r = fn(this.p); changed(this.p); this.emit('change', 'live'); return r; }, end: label => this.commit(label), cancel: () => { this.p = JSON.parse(base); changed(this.p); this.emit('change'); } };
+    const base = JSON.stringify(this.p); this.dragging = true;
+    return { apply: fn => { this.p = JSON.parse(base); changed(this.p); const r = fn(this.p); changed(this.p); this.emit('change', 'live'); return r; }, end: label => { this.dragging = false; this.commit(label); }, cancel: () => { this.dragging = false; this.p = JSON.parse(base); changed(this.p); this.emit('change'); } };
   }
 
   /* ---------- where we are ---------- */
@@ -132,7 +137,7 @@ export class Editor extends Emitter {
   /* ---------- adding ---------- */
   clipOf(m) {
     const f = this.p.fps, whole = d => Math.max(1, Math.floor(d * f + 1e-3)) / f;
-    if (m.kind === 'video') return newClip('video', { media: m.id, in: 0, out: whole(m.video ? Math.min(m.dur, m.video.end) : m.dur) });
+    if (m.kind === 'video') return newClip('video', { media: m.id, in: 0, out: whole(m.video ? Math.min(m.dur, m.video.end) : m.dur), ...(m.rec.flip ? { flipX: true } : {}) });
     if (m.kind === 'audio') return newClip('audio', { media: m.id, in: 0, out: m.dur });
     return newClip('image', { media: m.id, dur: m.kind === 'anim' ? Math.max(3, whole(m.dur)) : pref.get('photo', 3) });
   }
@@ -213,7 +218,7 @@ export class Editor extends Emitter {
   copy() { const L = this.L, rows = this.chosen; if (!rows.length) return 0; const t0 = Math.min(...rows.map(r => r.start)); pref.set('clipboard', rows.map(r => ({ c: r.c, main: L.main.includes(r), at: r.start - t0 }))); return rows.length; }
   async paste() {
     const list = pref.get('clipboard', []); if (!list.length) return 0;
-    await loadMedia(list.map(x => x.c.media).filter(Boolean));
+    const all = list.map(x => x.c); await loadMedia(mediaIds({ main: all, items: [] })); await Promise.all(all.filter(c => c.steady).map(c => loadRuns(c.media))); if (!this.p) return 0;
     const made = [], copies = list.map(x => ({ ...clone(x.c), id: uid() })); let i = this.cutIndex(); regroup(copies);
     this.rippled(p => { copies.forEach((c, k) => { if (c.media && !p.bin.includes(c.media)) p.bin.push(c.media); if (list[k].main) p.main.splice(i++, 0, c); }); });
     copies.forEach((c, k) => { if (!list[k].main) { this.put(c, this.t + list[k].at); made.push(c.id); } }); fitCells(this.p);
@@ -225,7 +230,7 @@ export class Editor extends Emitter {
   /* ---------- moving ---------- */
   reorder(id, to) { this.rippled(p => { const i = p.main.findIndex(c => c.id === id); const [c] = p.main.splice(i, 1); p.main.splice(to > i ? to - 1 : to, 0, c); }); }
   toOver(id) { const r = this.row(id); if (!r || !isMain(this.p, id)) return; if (this.p.main.length < 2) return 'last'; this.rippled(p => { p.main = p.main.filter(c => c !== r.c); }); delete r.c.trans; this.put(r.c, r.start); this.commit('Move to overlay'); }
-  toMain(id) { const r = this.row(id); if (!r || isMain(this.p, id) || !r.c.media || r.c.type === 'audio') return; const c = r.c, i = this.cutIndex(r.start); this.rippled(p => { p.items = p.items.filter(x => x !== c); delete c.start; delete c.lane; if (c.cell) uncell(c); Object.assign(c, { x: 0, y: 0, scale: 1, rot: 0 }); delete c.kf; p.main.splice(i, 0, c); }); this.commit('Move to main track'); }
+  toMain(id) { const r = this.row(id); if (!r || isMain(this.p, id) || !r.c.media || r.c.type === 'audio') return; const c = r.c, i = this.cutIndex(r.start); this.rippled(p => { p.items = p.items.filter(x => x !== c); delete c.start; delete c.lane; delete c.path; if (c.cell) uncell(c); Object.assign(c, { x: 0, y: 0, scale: 1, rot: 0 }); delete c.kf; p.main.splice(i, 0, c); }); this.commit('Move to main track'); }
   lane(id, by) { const c = this.clip(id); if (!c || isMain(this.p, id)) return; const g = groupOf(c), l = Math.max(0, (c.lane || 0) + by), d = clipDur(c); if (l === (c.lane || 0)) return; for (const o of this.p.items) if (o !== c && groupOf(o) === g && (o.lane || 0) === l && o.start < c.start + d - 1e-4 && o.start + clipDur(o) > c.start + 1e-4) o.lane = c.lane || 0; c.lane = l; this.untangle(new Set([id])); this.commit(by > 0 ? 'Bring forward' : 'Send back'); }
 
   /* ---------- speed ---------- */
@@ -287,15 +292,16 @@ export class Editor extends Emitter {
   }
   /* swaps the file of a clip and keeps its place, look and length */
   swap(id, m) {
-    const c = this.clip(id), d = clipDur(c), p = this.p; if (!c) return; if (!p.bin.includes(m.id)) p.bin.push(m.id);
+    const c = this.clip(id), p = this.p; if (!c) return; const d = clipDur(c); if (!p.bin.includes(m.id)) p.bin.push(m.id);
     this.rippled(() => {
+      if (!lib.get(c.media)?.rec.flip !== !m.rec.flip) c.flipX = !c.flipX;
       const still_ = m.kind === 'image' || m.kind === 'anim';
       delete c.rev; delete c.off; delete c.path; delete c.steady; if (c.cut && still_ === false) c.cut = { ...c.cut };
       if (still_) { c.type = 'image'; c.dur = d; for (const k of ['in', 'out', 'speed', 'curve', 'cr']) delete c[k]; }
       else { const v = c.type === 'audio' ? 1 : averageOf(c); c.type = m.kind === 'audio' ? 'audio' : 'video'; delete c.dur; c.in = 0; c.speed = v; delete c.curve; delete c.cr; c.out = Math.min(m.dur, d * v); if (c.vol === undefined) c.vol = 1; if (c.pitch === undefined) c.pitch = true; }
       c.media = m.id; if (c.cell) fitCell(p, c);
     });
-    this.commit('Replace');
+    this.commit('Replace'); this.emit('step');
   }
   setCanvas(w, h, label = 'Change shape') { this.p.w = w; this.p.h = h; this.p.auto = false; fitCells(this.p); this.commit(label); }
   /* Takes stretches out of clips and closes the gaps. list: [{ id, cuts }], the cuts in seconds of the file. Text, effects

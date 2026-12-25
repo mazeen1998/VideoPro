@@ -68,6 +68,7 @@ function sniff(b, name) {
 }
 const isImage = (b, type, name) => /^image\//.test(type) || /\.(jpe?g|png|gif|webp|avif|bmp|svg|heic|heif)$/i.test(name);
 
+const canHear = async t => !!t && (t.codec === 'pcm' || !!t.whole || !!(await AudioDecoder.isConfigSupported({ codec: t.codec, sampleRate: t.rate, numberOfChannels: t.ch, ...(t.desc ? { description: t.desc } : {}) }).catch(() => null))?.supported);
 /* works out what a file is. file: a File, or { name, size, type, url, path } from the Windows or Android app */
 export async function probe(file, extra = {}) {
   const rec = { id: uid(), name: file.name || 'Untitled', size: file.size, type: file.type || '', added: Date.now(), ...extra };
@@ -83,13 +84,14 @@ export async function probe(file, extra = {}) {
     rec.fmt = sniff(head, rec.name);
     if (!rec.fmt) throw new Error(NOPLAY.test(rec.name) ? 'This video type can’t be opened. Convert it to MP4 first.' : 'This is not a video, photo or sound file that VideoPro can open.');
     await m.open();
-    const v = m.video, a = m.audio, badV = m.tracks.find(t => t.type === 'video' && !t.codec);
+    const v = m.video, badV = m.tracks.find(t => t.type === 'video' && !t.codec), sound = m.audio || m.tracks.find(t => t.type === 'audio'), a = await canHear(m.audio) ? m.audio : null, dumb = sound && !a ? sound.codec || sound.bad || 'unknown' : null;
     if (v) {
       const ok = await VideoDecoder.isConfigSupported({ codec: v.codec, codedWidth: v.w, codedHeight: v.h, ...(v.desc ? { description: v.desc } : {}) }).catch(() => null);
       if (!ok || !ok.supported) throw new Error(`This device can’t decode this video (${v.codec}). Convert it to H.264 MP4 first.`);
-      Object.assign(rec, { kind: 'video', w: v.dw, h: v.dh, fps: v.fps, dur: v.end, codec: v.codec, sound: !!a });
+      Object.assign(rec, { kind: 'video', w: v.dw, h: v.dh, fps: v.fps, dur: v.end, codec: v.codec, sound: !!a, ...(v.flip ? { flip: true } : {}), ...(dumb ? { mute: dumb } : {}) });
       if (a) rec.dur = Math.max(v.end, Math.min(a.end, v.end + 0.5));
-    } else if (a) Object.assign(rec, { kind: 'audio', dur: a.end, sound: true, codec: a.codec });
+    } else if (a) Object.assign(rec, { kind: 'audio', dur: a.end, sound: true, codec: a.codec, ...(badV && !/^audio/.test(rec.type) && !/\.(m4a|m4b|mka|aac)$/i.test(rec.name) ? { blind: badV.bad || 'unknown' } : {}) });
+    else if (dumb && !badV) throw new Error(`This kind of sound (${dumb}) can’t be opened here. Convert it to MP3 or WAV first.`);
     else throw new Error(badV ? `This kind of video (${badV.bad || 'unknown'}) can’t be opened. Convert it to H.264 MP4 first.` : 'No video or sound was found in this file.');
   }
   return m;

@@ -31,14 +31,14 @@ export async function droppedFiles(dt) {
   try { const id = ++seq, r = new Promise((ok, no) => { calls.set(id, [ok, no]); setTimeout(() => no(new Error('late')), 4000); }); wv.postMessageWithAdditionalObjects(JSON.stringify({ id, name: 'dropped', args: {} }), list); const got = await r; return got?.length ? got : list; } catch { return list; }
 }
 
-const TYPES = { mp4: ['MP4 video', 'video/mp4'], gif: ['GIF picture', 'image/gif'], m4a: ['M4A sound', 'audio/mp4'], wav: ['WAV sound', 'audio/wav'], png: ['PNG picture', 'image/png'], jpg: ['JPG picture', 'image/jpeg'], srt: ['Subtitles', 'application/x-subrip'], json: ['VideoPro project', 'application/json'] };
+const TYPES = { mp4: ['MP4 video', 'video/mp4'], gif: ['GIF picture', 'image/gif'], m4a: ['M4A sound', 'audio/mp4'], wav: ['WAV sound', 'audio/wav'], png: ['PNG picture', 'image/png'], jpg: ['JPG picture', 'image/jpeg'], srt: ['Subtitles', 'application/x-subrip'], videopro: ['VideoPro backup', 'application/octet-stream'] };
 const b64 = u => { let s = ''; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); return btoa(s); };
 /* a place to write a new file. Null when the person changes their mind. */
 export async function saver(name) {
   const ext = name.split('.').pop(), [label, mime] = TYPES[ext] || ['File', 'application/octet-stream'];
   if (kind === 'windows') {
     const f = await call('saveAs', { name, ext, label }); if (!f) return null;
-    return { where: f.path, write: async (pos, data) => { const r = await fetch(`/__write/${f.id}/${pos}`, { method: 'POST', body: data }); if (!r.ok) throw new Error((await r.text()) || 'The disk could not be written to'); }, close: () => call('saveEnd', { id: f.id, ok: true }), abort: () => call('saveEnd', { id: f.id, ok: false }) };
+    const s = { where: f.path, write: async (pos, data) => { const r = await fetch(`/__write/${f.id}/${pos}`, { method: 'POST', body: data }); if (!r.ok) throw new Error((await r.text()) || 'The disk could not be written to'); }, close: async () => { s.where = (await call('saveEnd', { id: f.id, ok: true })) || s.where; }, abort: () => call('saveEnd', { id: f.id, ok: false }) }; return s;          // another name, when the old file was in use
   }
   if (kind === 'android') {
     const f = await call('saveAs', { name, mime });
@@ -79,6 +79,13 @@ export async function awake(on) {
   if (kind !== 'web') { call('awake', { on }).catch(() => {}); return; }
   try { if (on) lock = await navigator.wakeLock?.request('screen'); else { await lock?.release(); lock = null; } } catch { /* not allowed right now */ }
 }
+/* a browser lets go of it when another tab comes to the front */
+if (kind === 'web') document.addEventListener('visibilitychange', async () => { if (jobs && !document.hidden) try { lock = await navigator.wakeLock?.request('screen'); } catch { /* not allowed right now */ } });
+/* In a plain browser the same project could be open in two tabs, and the older one would write over the newer. So a tab holds
+   what it works on: gives a function that lets go again, or null when another tab has it. The wait is for a page that is
+   just being loaded again, whose former self hasn't quite gone. */
+export const hold = name => kind !== 'web' || !navigator.locks ? Promise.resolve(() => {}) : new Promise(ok => { navigator.locks.request('videopro:' + name, { signal: AbortSignal.timeout(1500) }, () => new Promise(free => ok(free))).catch(e => ok(/^(Timeout|Abort)Error$/.test(e?.name) ? null : () => {})); });
+export const held = async () => kind === 'web' && !!(await navigator.locks?.query())?.held?.some(l => l.name.startsWith('videopro:'));
 /* how far an export is, for the taskbar button or the phone's notification; 0 to 1 */
 let told = 0; export function progress(k) { if (kind === 'web' || (performance.now() - told < 400 && k < 1)) return; told = performance.now(); call('progress', { k }).catch(() => {}); }
 /* the picture alone on the whole screen. The app around the page sees to it; on a phone a wide video also turns the screen on its side */

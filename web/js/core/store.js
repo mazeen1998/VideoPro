@@ -11,7 +11,7 @@ function db() {
 async function run(store, mode, fn) {
   const d = await db();
   return new Promise((ok, no) => {
-    const tx = d.transaction(store, mode), q = fn(tx.objectStore(store));
+    const tx = d.transaction(store, mode), q = fn(tx.objectStore(store)); if (mode === 'readwrite') tx.commit?.();       // at once: the page may be closing
     tx.oncomplete = () => ok(q && q.result); tx.onerror = tx.onabort = () => no(tx.error || new Error('Saving failed'));
   });
 }

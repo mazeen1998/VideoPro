@@ -3,6 +3,7 @@
 import { clamp, fmtTime, rafThrottle } from '../core/util.js';
 import { layout, groupOf, clipDur, laneCount, laneKey, srcAt, localAt, transDur, freeLane, frameT, volumeAt } from '../core/project.js';
 import { ed, trimClip, isMain } from '../core/editor.js';
+import { uncell } from '../core/cells.js';
 import { lib, thumb, onThumb } from '../media/media.js';
 import { peaksNow, onPeaks, PPS } from '../media/pcm.js';
 import { SMAP, COVERS } from '../render/stickers.js';
@@ -28,7 +29,7 @@ export class Timeline {
     this.ro = new ResizeObserver(() => this.size()); this.ro.observe(host);
     const c = this.cv; c.addEventListener('pointerdown', e => this.down(e)); c.addEventListener('pointermove', e => this.move(e)); c.addEventListener('pointerup', e => this.up(e)); c.addEventListener('pointercancel', e => this.up(e, true)); c.addEventListener('pointerleave', () => { this.hot = null; this.redraw(); });
     c.addEventListener('wheel', e => this.wheel(e), { passive: false }); c.addEventListener('dblclick', e => { const h = this.hit(...this.at(e)); if (h.kind === 'clip') act.open(h.r.c.id); });
-    c.addEventListener('contextmenu', e => { e.preventDefault(); if (this.phone || this.drag) return; const h = this.hit(...this.at(e)); if (h.r && !ed.sel.has(h.r.c.id)) ed.select(h.r.c.id); act.context({ x: e.clientX, y: e.clientY }, h); });
+    c.addEventListener('contextmenu', e => { e.preventDefault(); if (this.phone || this.drag) return; const [px, py] = this.at(e), h = { ...this.hit(px, py), t: Math.max(0, this.T(Math.max(px, this.head))) }; if (h.r && !ed.sel.has(h.r.c.id)) ed.select(h.r.c.id); act.context({ x: e.clientX, y: e.clientY }, h); });
     this.size();
   }
   destroy() { this.off.forEach(f => f()); this.ro.disconnect(); this.host.replaceChildren(); }
@@ -206,7 +207,7 @@ export class Timeline {
     if (this.drag) { this.last = [px, py]; this.dragTo(px, py); return; }
     if (!P.moved) return; clearTimeout(this.hold);
     if (P.touch || this.phone && P.h.kind !== 'clip') { this.pan(dx, dy); const now = performance.now(); this.vel = this.vel * 0.6 + dx / Math.max(1, now - (this.moveAt || now - 16)) * 0.4; this.moveAt = now; return; }
-    if (P.h.kind === 'clip' && !ed.locked(P.h.r.c)) { if (!ed.sel.has(P.h.r.c.id)) ed.select(P.h.r.c.id); if (P.alt) { ed.duplicate(); const r = ed.one; if (r) P.h = { ...P.h, r }; } this.startMove(P.h, P.x0, P.y0); this.dragTo(px, py); return; }
+    if (P.h.kind === 'clip' && !ed.locked(P.h.r.c)) { if (!ed.sel.has(P.h.r.c.id)) ed.select(P.h.r.c.id); if (P.alt) { const s0 = P.h.r.start; ed.duplicate(); const r = ed.one; if (r) { P.x0 += (r.start - s0) * this.pps; P.h = { ...P.h, r }; } } this.startMove(P.h, P.x0, P.y0); this.dragTo(px, py); return; }
     this.drag = { marquee: true, x0: P.x0, y0: P.y0, keep: P.add ? [...ed.sel] : [] };
   }
   pan(dx, dy) { if (this.phone) ed.seek(ed.t - dx / this.pps, 'raw'); else this.scrollTo(this.t0 - dx / this.pps); if (this.range[1] - this.range[0] > 1 && Math.abs(dy) > 0) this.anchor = clamp(this.anchor + dy, ...this.range); this.redraw(); }
@@ -281,7 +282,7 @@ export class Timeline {
       d.apply(p => { for (const r of mine) { const c = p.items.find(q => q.id === r.c.id); c.start = frameT(p, r.start + dt); c.lane = -1; } for (const r of mine) { const c = p.items.find(q => q.id === r.c.id), l = Math.max(0, (r.c.lane || 0) + dl); c.lane = freeLane(p, groupOf(c), c.start, clipDur(c), c, l); } });
       this.tip = { X: this.X(h.r.start + dt), Y: py - 14, text: fmtTime(Math.max(0, h.r.start + dt), { tenths: true }) };
     };
-    D.end = no => { const s = this.shift; this.shift = 0; if (no) { d.cancel(); return; } if (D.main != null) { const i = D.main; d.cancel(); const c = ed.clip(id); ed.rippled(p => { p.items = p.items.filter(q => q !== c); delete c.start; delete c.lane; delete c.kf; Object.assign(c, { x: 0, y: 0, scale: 1, rot: 0 }); p.main.splice(i, 0, c); }); ed.commit('Move to main track'); } else d.end('Move'); if (this.phone && s) ed.seek(clamp(ed.t + s, 0, ed.total)); };
+    D.end = no => { const s = this.shift; this.shift = 0; if (no) { d.cancel(); return; } if (D.main != null) { const i = D.main; d.cancel(); const c = ed.clip(id); ed.rippled(p => { p.items = p.items.filter(q => q !== c); delete c.start; delete c.lane; delete c.kf; delete c.path; if (c.cell) uncell(c); Object.assign(c, { x: 0, y: 0, scale: 1, rot: 0 }); p.main.splice(i, 0, c); }); ed.commit('Move to main track'); } else d.end('Move'); if (this.phone && s) ed.seek(clamp(ed.t + s, 0, ed.total)); };
   }
   startOrder(h, x0) {
     const id = h.r.c.id, m = lib.get(h.r.c.media), grab = this.T(x0) - h.r.start, D = this.drag = { d: true, t00: this.t0, pan: 0 }, pic = m ? thumb(m, h.r.c.in || 0, 1) : null; ed.select(id);

@@ -5,13 +5,13 @@ import { Player } from './core/player.js';
 import * as store from './core/store.js';
 import { pref } from './core/store.js';
 import { debounce } from './core/util.js';
-import { kind, phone, touch, jobs, onHost, droppedFiles, call } from './core/host.js';
+import { kind, phone, touch, jobs, onHost, droppedFiles, call, hold } from './core/host.js';
 import { Stage } from './ui/stage.js';
 import { Desk, Phone, shortcuts } from './ui/screen.js';
 import { Home } from './ui/home.js';
 import { makeActions } from './ui/actions.js';
 import { loadAssets, luts, onFont } from './ui/assets.js';
-import { el, toast, closeMenu } from './ui/dom.js';
+import { el, toast, closeMenu, ask } from './ui/dom.js';
 
 /* a phone keeps its own layout when it lies on its side */
 const root = document.getElementById('app'), wide = () => innerWidth >= 960 && !(touch && Math.min(screen.width, screen.height) < 600);
@@ -19,14 +19,16 @@ const app = {
   screen: null, homeView: null,
   /* ---------- between the two screens ---------- */
   async home() {
-    await app.leave(); app.player.src.forget();
-    app.screen?.destroy(); app.screen = null; if (ed.p) ed.close(); app.homeView?.destroy(); app.homeView = new Home(root, app); if (location.hash) history.replaceState(null, '', location.pathname + location.search); document.title = 'VideoPro';
+    if (ed.p && !(await app.leave()) && !(await ask('Your last changes are not saved', 'Make some room on this device and try again, or leave without them.', 'Leave', true))) return; app.player.src.forget();
+    app.screen?.destroy(); app.screen = null; if (ed.p) ed.close(); app.free?.(); app.free = null; app.homeView?.destroy(); app.homeView = new Home(root, app); if (location.hash) history.replaceState(null, '', location.pathname + location.search); document.title = 'VideoPro';
   },
   /* a picture for the project's card, and everything saved */
-  async leave() { if (!ed.p) return; try { const c = await app.player.cover(); if (c && ed.p) ed.cover = c; } catch { /* the old one stays */ } await ed.saveNow(); },
+  async leave() { if (!ed.p) return true; try { const c = await app.player.cover(); if (c && ed.p) ed.cover = c; } catch { /* the old one stays */ } return ed.saveNow(); },
   async openProject(id) { const p = await store.get('projects', id); if (!p) { toast('This project could not be found', { kind: 'bad' }); return; } await app.edit(p); },
   async start(size, pick) { const d = new Date(), p = await blankProject({ name: 'Video ' + d.toLocaleDateString([], { day: 'numeric', month: 'short' }), ...(size || {}) }); if (size) p.auto = false; await app.edit(p); if (pick === 'split') app.screen?.library('split'); else if (pick) app.act.add(); },
-  async edit(p) { app.homeView?.destroy(); app.homeView = null; app.show(); try { await ed.open(p); } catch (e) { toast('This project could not be opened: ' + e.message, { kind: 'bad', ms: 9000 }); app.home(); return; } history.replaceState(null, '', '#' + p.id); document.title = p.name + ' – VideoPro'; if (wantsCut()) app.startCut().catch(() => {}); },
+  async edit(p) {
+    if (app.holds !== p.id || !app.free) { const f = await hold(p.id); if (!f) { toast('This project is already open in another tab. Close it there first.', { kind: 'bad', ms: 8000 }); if (!app.homeView && !app.screen) app.home(); return; } app.free?.(); app.free = f; app.holds = p.id; }
+    app.homeView?.destroy(); app.homeView = null; app.show(); try { await ed.open(p); } catch (e) { toast('This project could not be opened: ' + e.message, { kind: 'bad', ms: 9000 }); app.home(); return; } history.replaceState(null, '', '#' + p.id); document.title = p.name + ' – VideoPro'; if (wantsCut()) app.startCut().catch(() => {}); },
   /* builds the layout that fits the window */
   show() { app.screen?.destroy(); was = wide(); app.screen = was ? new Desk(root, app) : new Phone(root, app); app.stage.redraw(); },
   /* takes the other layout when the window has become wide or narrow, but not while the picture has the whole screen */
@@ -45,7 +47,7 @@ let quick = 1;
 addEventListener('keydown', e => {
   if (!app.screen || !ed.p || document.querySelector('#layer .backdrop:not(.out)') || typing(e)) return; const k = e.key, c = e.ctrlKey || e.metaKey, s = e.shiftKey, f = 1 / ed.p.fps, { act, player, screen } = app, low = k.toLowerCase(), go = fn => { e.preventDefault(); fn(); };
   if (c) {
-    const m = { z: () => (s ? act.redo() : act.undo()), y: act.redo, c: act.copy, x: act.cutOut, v: act.paste, d: () => ed.duplicate(), b: () => act.split(s), e: act.export, s: () => { ed.saveNow().then(() => toast('Saved', { ms: 1200 })); }, a: () => ed.select([...ed.L.main, ...ed.L.items].map(r => r.c.id)), arrowleft: () => step(-1), arrowright: () => step(1) }[low]; if (m) go(m); return;
+    const m = { z: () => (s ? act.redo() : act.undo()), y: act.redo, c: act.copy, x: act.cutOut, v: act.paste, d: () => ed.duplicate(), b: () => act.split(s), e: act.export, s: () => { ed.saveNow().then(ok => { if (ok) toast('Saved', { ms: 1200 }); }); }, a: () => ed.select([...ed.L.main, ...ed.L.items].map(r => r.c.id)), arrowleft: () => step(-1), arrowright: () => step(1) }[low]; if (m) go(m); return;
   }
   if (e.altKey) return;
   const m = { ' ': () => player.toggle(), s: () => act.split(s), q: () => ed.trimHere('l'), w: () => ed.trimHere('r'), delete: () => ed.remove(), backspace: () => ed.remove(), k: () => ed.toggleKey(), m: () => ed.mark(), c: () => { const t = ed.one?.c.type; if (t === 'video' || t === 'image') act.crop(ed.one.c.id); }, n: () => screen.snapBtn?.click(), f: () => screen.fullview(), home: () => ed.seek(0), end: () => ed.seek(ed.total), arrowleft: () => ed.seek(ed.t - (s ? 1 : f)), arrowright: () => ed.seek(ed.t + (s ? 1 : f)), arrowup: () => ed.hop(-1), arrowdown: () => ed.hop(1), '+': () => screen.tl.zoom(1.4), '=': () => screen.tl.zoom(1.4), '-': () => screen.tl.zoom(1 / 1.4), z: () => { if (s) screen.tl.fit(); }, '?': shortcuts, j: () => ed.seek(ed.t - 1), l: () => { quick = player.playing ? Math.min(4, quick * 2) : 1; player.play(ed.t, quick); }, escape: () => { if (screen.alone) screen.fullview(false); else ed.select(null); } }[low]; if (m) go(m);
@@ -68,7 +70,8 @@ document.addEventListener('visibilitychange', async () => {
   app.player.pause(); ed.save.flush(); await app.leave(); if (phone && document.hidden) app.player.src.forget();       // another app may need the video chip
 });
 addEventListener('pagehide', () => ed.save.flush());
-addEventListener('resize', debounce(() => { closeMenu(); app.fit(); }, 120));
+addEventListener('beforeunload', e => { ed.save.flush(); if (kind === 'web' && (jobs || (ed.p && ed.failed))) e.preventDefault(); });        // the Windows app asks by itself
+addEventListener('resize', debounce(() => { const a = document.activeElement; if (!(a?.tagName === 'INPUT' && a.closest('.menu'))) closeMenu(); app.fit(); }, 120));      // the keyboard of a phone also changes the size
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && app.screen?.alone) app.screen.fullview(false); });
 document.addEventListener('contextmenu', e => { if (!typing(e)) e.preventDefault(); });
 onHost('back', () => { const top = [...document.querySelectorAll('#layer .backdrop:not(.out)')].pop(); if (top) { top.querySelector('.dhead .btn, .dfoot .btn')?.click(); return true; } if (document.querySelector('.menu')) { closeMenu(); return true; } if (app.screen?.back?.()) return true; if (app.screen) { app.home(); return true; } return false; });
@@ -79,9 +82,11 @@ let waiting = null; onHost('wait', d => { waiting?.close(); waiting = d.text ? t
 
 async function boot() {
   document.documentElement.classList.add(kind);
-  if (!('VideoDecoder' in window) || !('VideoEncoder' in window) || !document.createElement('canvas').getContext('webgl2')) { root.replaceChildren(el('div', { class: 'sorry' }, el('h1', {}, 'VideoPro can’t run here'), el('p', {}, kind === 'android' ? 'Update “Android System WebView” and Chrome in the Play Store, then open VideoPro again.' : 'It needs an up-to-date Edge or Chrome with graphics acceleration switched on.'))); return; }
+  if (!isSecureContext) { root.replaceChildren(el('div', { class: 'sorry' }, el('h1', {}, 'VideoPro needs a secure address'), el('p', {}, 'Browsers only let a page work with video when its address begins with https, or when it runs on this same computer (http://localhost). Ask whoever runs this server to switch https on.'))); return; }
+  if (!('VideoDecoder' in window) || !('VideoEncoder' in window) || !document.createElement('canvas').getContext('webgl2')) { root.replaceChildren(el('div', { class: 'sorry' }, el('h1', {}, 'VideoPro can’t run here'), el('p', {}, kind === 'android' ? 'Update “Android System WebView” and Chrome in the Play Store, then open VideoPro again.' : kind === 'web' ? 'It needs an up-to-date Google Chrome or Microsoft Edge, with graphics acceleration switched on in its settings.' : 'It needs the latest Windows updates and a working graphics driver.'))); return; }
   const canvas = el('canvas'); app.player = new Player(ed, canvas); app.act = makeActions(app); app.stage = new Stage({ canvas, act: app.act }); app.stage.attach(app.player);
   app.player.comp.luts = luts; onFont(() => { app.player.comp.fontRev++; app.player.draw(); }); await loadAssets().catch(() => {});
+  let full = -1e9; ed.on('savefail', () => { if (performance.now() - full > 15000) { full = performance.now(); toast('The project could not be saved. Check that this device has free space.', { kind: 'bad', ms: 9000 }); } });
   let told = 0; ed.on('trouble', e => { console.warn(e); if (performance.now() - told > 15000) { told = performance.now(); toast('Some pictures could not be shown: ' + (e.message || e), { kind: 'bad', ms: 6000 }); } }); ed.on('change', () => { if (ed.p) document.title = ed.p.name + ' – VideoPro'; });
   ed.on('history', debounce(() => { if (ed.p && !ed.cover && ed.total && !app.player.playing) app.leave(); }, 2500));
   navigator.storage?.persist?.().catch(() => {}); root.replaceChildren();
