@@ -133,7 +133,11 @@ namespace VideoPro {
         }
         /* only files made here can be opened from the page */
         string Mine(Dictionary<string, object> v) { string p = Str(v, "path"); if (!made.Contains(p)) throw new InvalidOperationException("This file was not made in this session"); if (!File.Exists(p)) throw new FileNotFoundException("The file is not there any more"); return p; }
-        static object List(IEnumerable<string> files) { ArrayList l = new ArrayList(); foreach (string f in files) if (File.Exists(f)) l.Add(Content.Describe(f)); return l; }
+        object List(IEnumerable<string> files) {
+            ArrayList l = new ArrayList(); string why = null;
+            foreach (string f in files) if (File.Exists(f)) l.Add(Content.Describe(f)); else why = f.Length >= 260 ? "A file lies too deep in folders for Windows to open it. Move it to a folder with a shorter path, then try again." : Directory.Exists(f) ? "A folder can’t be opened. Choose the files inside it." : "“" + Path.GetFileName(f) + "” could not be found.";
+            if (why != null) Event("wait", new Dictionary<string, object> { { "text", why }, { "bad", true } }); return l;
+        }
         void OpenFiles(List<string> files) { object l = List(files); if (((ArrayList)l).Count > 0) Event("files", l); }
         static void Open(string url) { try { Process.Start(url); } catch (Exception e) { Log.Write(e.Message); } }
 
@@ -168,7 +172,7 @@ namespace VideoPro {
             else { FormBorderStyle = test != null ? FormBorderStyle.None : FormBorderStyle.Sizable; Bounds = place; WindowState = before; full = false; if (test == null) Native.Dark(Handle, Back); }
         }
         protected override void WndProc(ref System.Windows.Forms.Message m) {
-            if (m.Msg == 0x02E0 && test == null && !full) { Rect4 r = (Rect4)Marshal.PtrToStructure(m.LParam, typeof(Rect4)); Bounds = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom); }       // moved to a screen with another scale
+            if (m.Msg == 0x02E0 && test == null && !full) { float k = (m.WParam.ToInt64() & 0xffff) / 96f; MinimumSize = new Size((int)(400 * k), (int)(480 * k)); Rect4 r = (Rect4)Marshal.PtrToStructure(m.LParam, typeof(Rect4)); Bounds = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom); }       // moved to a screen with another scale
             base.WndProc(ref m);
         }
         protected override void OnFormClosing(FormClosingEventArgs e) {

@@ -11,7 +11,7 @@ export function pcmOf(id) { let p = made.get(id); if (!p) { made.set(id, p = onc
 /* compresses sound to a small file; a plain WAV when the device can't */
 export async function soundFile(l, r, name) {
   const cfg = await audioConfig(224000).catch(() => null); if (!cfg) return new File([wavBlob(l, r, RATE)], name + '.wav', { type: 'audio/wav' });
-  const pre = cfg[1] === 'aac' ? 2048 : 0, sink = new MemorySink(), mux = new Mp4Writer(sink, { audio: { rate: RATE, ch: 2, codec: cfg[1], delay: pre, bitrate: 224000 }, seconds: l.length / RATE }); let err = null, at = 0;
+  const pre = cfg[1] === 'aac' ? 2048 : 0, sink = new MemorySink(), mux = new Mp4Writer(sink, { audio: { rate: RATE, ch: 2, codec: cfg[1], delay: cfg[3], bitrate: cfg[0].bitrate }, seconds: l.length / RATE }); let err = null, at = 0;
   const e = new cfg[2]({ error: x => { err = x; }, output: (c, m) => { const d = new Uint8Array(c.byteLength); c.copyTo(d); mux.addAudio(d, cfg[1] === 'aac' ? 1024 : Math.round((c.duration || 20000) / 1e6 * RATE), m?.decoderConfig?.description); } }); e.configure(cfg[0]);
   const feed = (a, b) => { const d = new Float32Array(a.length * 2); d.set(a); d.set(b, a.length); const x = new AudioData({ format: 'f32-planar', sampleRate: RATE, numberOfFrames: a.length, numberOfChannels: 2, timestamp: Math.round(at / RATE * 1e6), data: d }); at += a.length; e.encode(x); x.close(); };
   if (pre) feed(new Float32Array(pre), new Float32Array(pre)); for (let i = 0; i < l.length; i += RATE) feed(l.subarray(i, i + RATE), r.subarray(i, i + RATE));

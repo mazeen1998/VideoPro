@@ -122,18 +122,17 @@ function readTrack(d, a, b, movScale) {
       const v1 = d.getUint8(p) === 1;
       tr.id = d.getUint32(p + (v1 ? 20 : 12));
       const m = p + (v1 ? 52 : 40), A = d.getInt32(m), B = d.getInt32(m + 4), C = d.getInt32(m + 12), D = d.getInt32(m + 16);
-      tr.rot = (Math.round(Math.atan2(B, A) / (Math.PI / 2)) * 90 + 360) % 360;
-      tr.flip = A * D - B * C < 0;
-    } else if (t === 'edts') each(d, p, q, (t2, x) => {
+      tr.flip = A * D - B * C < 0;                       // mirrored, left to right, after it was turned
+      tr.rot = (Math.round(Math.atan2(B, tr.flip ? -A : A) / (Math.PI / 2)) * 90 + 360) % 360;
+    } else if (t === 'edts') each(d, p, q, (t2, x, y) => {
       if (t2 !== 'elst') return;
       const v1 = d.getUint8(x) === 1, n = d.getUint32(x + 4);
-      let k = x + 8, wait = 0;
-      for (let i = 0; i < n; i++, k += v1 ? 20 : 12) {
+      let k = x + 8, wait = 0, pieces = 0; const step = v1 ? 20 : 12;
+      for (let i = 0; i < n && k + step <= y; i++, k += step) {
         const len = v1 ? u64(d, k) : d.getUint32(k), at = v1 ? s64(d, k + 8) : d.getInt32(k + 4);
-        if (at === -1) wait += len / movScale;
-        else { tr.edit = at; break; }                 // later edits are rare, so only the first piece is honoured
+        if (at === -1) { if (!pieces) wait += len / movScale; } else if (!pieces++) { tr.edit = at; tr.span = len / movScale; }                 // of several pieces only the beginning is honoured: they are rare
       }
-      tr.wait = wait;
+      tr.wait = wait; if (pieces !== 1) tr.span = 0;
     });
     else if (t === 'mdia') each(d, p, q, (t2, x, y) => {
       if (t2 === 'mdhd') { const v1 = d.getUint8(x) === 1; tr.ts = d.getUint32(x + (v1 ? 20 : 12)) || 1; }
@@ -235,6 +234,7 @@ export function finish(tr, s) {
     us[i] = Math.round(t * 1e6); end = Math.max(end, t + s.dur[i] * k);
     if (i && us[i] < us[i - 1]) sorted = false;
   }
+  if (tr.span > 0 && end - (tr.wait || 0) - tr.span > 0.1) end = (tr.wait || 0) + tr.span;            // shortened in a player without saving anew: what was cut off is still in the file
   tr.n = n; tr.us = us; tr.off = s.off; tr.size = s.size; tr.key = s.key; tr.end = end;
   tr.durUs = Float64Array.from(s.dur, x => Math.round(x * k * 1e6));
   if (tr.type === 'video') {
@@ -284,6 +284,7 @@ export async function readMp4(src) {
     let s = readTables(movie, tr);
     const more = acc[tr.id];
     if (more && more.rows.length) {
+      tr.span = 0;                                      // the length in the header is only that of the beginning
       const old = s ? s.n : 0, all = list(old + more.rows.length);
       if (old) for (const k of ['dts', 'pts', 'dur', 'off', 'size', 'key']) all[k].set(s[k].subarray(0, old));
       more.rows.forEach((r, i) => { const j = old + i; all.dts[j] = r[0]; all.pts[j] = r[1]; all.dur[j] = r[2]; all.off[j] = r[3]; all.size[j] = r[4]; all.key[j] = r[5]; });

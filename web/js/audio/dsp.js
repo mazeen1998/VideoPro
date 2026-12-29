@@ -206,10 +206,10 @@ export const VMAP = new Map(VOICES.map(v => [v.id, v]));
 
 /* the whole chain for one clip */
 export class Chain {
-  constructor(rate, { map, total, keep, voice, dn, eq, lead = 0 }) {
-    const v = VMAP.get(voice), pitch = v ? v.pitch : 1; this.st = [];
+  constructor(rate, { map, total, keep, voice, dn, eq, speed = 1 }) {
+    const v = VMAP.get(voice), high = v ? v.pitch : 1, tape = keep === false && high !== 1, pitch = tape ? Math.min(4, Math.max(0.25, high * speed)) : high; this.st = [];        // tape: the voice also gets higher with the speed
     if (dn > 0) this.st.push(new Denoise(rate, dn));
-    if (map || pitch !== 1) this.st.push(new Stretch(rate, map || (t => t), total, { pitch, keep: keep !== false }));
+    if (map || pitch !== 1) this.st.push(new Stretch(rate, map || (t => t), total, { pitch, keep: tape || keep !== false }));
     if (v) for (const f of v.st) this.st.push(f(rate));
     if (eq && eq.some(x => x)) EQ_BANDS.forEach(([t, f, q], i) => { if (eq[i]) this.st.push(new Biquad(t, rate, f, q, eq[i])); });
   }

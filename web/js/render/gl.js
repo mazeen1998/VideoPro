@@ -74,7 +74,9 @@ export class GL {
   done(t) {
     if (!t || !t.fbo) return;
     this.live--; this.pool.push(t);
-    if (this.pool.length > 24) { const o = this.pool.shift(); this.gl.deleteTexture(o.tex); this.gl.deleteFramebuffer(o.fbo); }
+    // a zoom with keyframes asks for another size with every picture, so what is kept has a limit in pixels too
+    let px = 0; for (const q of this.pool) px += q.w * q.h; const room = Math.max(24e6, 8 * this.gl.drawingBufferWidth * this.gl.drawingBufferHeight);
+    while (this.pool.length > 24 || (px > room && this.pool.length > 1)) { const o = this.pool.shift(); px -= o.w * o.h; this.gl.deleteTexture(o.tex); this.gl.deleteFramebuffer(o.fbo); }
   }
   into(t, clear) {
     const gl = this.gl; gl.bindFramebuffer(gl.FRAMEBUFFER, t ? t.fbo : null);

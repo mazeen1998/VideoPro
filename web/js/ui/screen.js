@@ -23,7 +23,7 @@ class Screen {
     this.root = root; this.app = app; this.act = app.act; this.off = []; this.env = { act: app.act, player: app.player, stage: app.stage, phone: this.phone, read, draggable: (node, make, pic) => this.draggable(node, make, pic) };
   }
   listen(names, fn) { this.off.push(ed.on(names, fn)); }
-  destroy() { if (this.alone) this.fullview(false); this.off.forEach(f => f()); this.closePanels(); this.tl?.destroy(); hushed(); this.root.replaceChildren(); this.root.className = ''; }
+  destroy() { this.app.stage.quit?.(); if (this.alone) this.fullview(false); this.off.forEach(f => f()); this.closePanels(); this.tl?.destroy(); hushed(); this.root.replaceChildren(); this.root.className = ''; }
   /* a button that follows the state of the project */
   live(b, fn, on = 'change select time playing history') { this.listen(on, rafThrottle(() => { if (ed.p && b.isConnected) fn(b); })); requestAnimationFrame(() => ed.p && fn(b)); return b; }
   clock(cls) {
@@ -48,7 +48,7 @@ class Screen {
   }
   guidesMenu(at) { const v = pref.get('guides', 'off'), set = x => { pref.set('guides', x); this.app.stage.redraw(); }; menu([{ text: 'No guides', tick: v === 'off', on: () => set('off') }, { text: 'Rule of thirds', tick: v === 'thirds', on: () => set('thirds') }, { text: 'Safe areas', tick: v === 'safe', on: () => set('safe') }], at); }
 
-  /* dragging a card onto the timeline: a mouse or pen starts at once, a finger after holding */
+  /* dragging a card onto the timeline, with a mouse or a pen. A finger scrolls the list, and adds with a tap */
   draggable(node, make, pic) {
     node.addEventListener('pointerdown', e => {
       if (e.button || e.pointerType === 'touch' || e.target.closest('.btn')) return; const x0 = e.clientX, y0 = e.clientY; let d = null, ghost = null;
@@ -70,7 +70,7 @@ export class Desk extends Screen {
   constructor(root, app) {
     super(root, app); this.env.phone = false; const { act } = this; root.className = 'desk'; this.tabs = pref.get('tabs', {});
     const name = el('button', { type: 'button', class: 'pname', title: 'Rename', onclick: async () => { const n = await askText('Name of the project', ed.p.name); if (n) ed.quietly(p => { p.name = n; }); } }), saved = el('span', { class: 'saved', role: 'status' });
-    this.listen('open change', () => { name.textContent = ed.p.name; }); this.listen('saved history', () => { saved.textContent = ed.saved === false ? 'Saving' : 'Saved'; }); this.listen('savefail', () => { saved.textContent = 'Not saved'; toast('The project could not be saved. Check that this device has free space.', { kind: 'bad', ms: 9000 }); });
+    this.listen('open change', () => { name.textContent = ed.p.name; }); this.listen('saved history', () => { saved.textContent = ed.saved === false ? 'Saving' : 'Saved'; }); this.listen('savefail', () => { saved.textContent = 'Not saved'; });
     const top = el('header', { class: 'top' }, el('button', { type: 'button', class: 'logo', title: 'All projects', 'aria-label': 'All projects', html: LOGO, onclick: () => app.home() }), name, saved, el('div', { class: 'gap' }), ...this.undoBtns(), btn({ icon: 'keyb', tip: 'Shortcuts', key: '?', on: () => shortcuts() }), btn({ icon: 'export', text: 'Export', cls: 'main', tip: 'Export', key: 'Ctrl+E', on: act.export }));
     this.nav = el('nav', { class: 'nav', 'aria-label': 'Library' }, NAV.map(([k, t]) => el('button', { type: 'button', 'data-k': k, onclick: () => (this.libKey === k && innerWidth < 1180 ? this.closeLib() : this.library(k)) }, icon(LIBRARY[k].icon), el('span', {}, t))));
     this.libHead = el('h2'); this.libBody = el('div', { class: 'pbody' }); this.lib = el('section', { class: 'lib', 'aria-label': 'Library' }, el('div', { class: 'phead' }, this.libHead, btn({ icon: 'back', tip: 'Hide', cls: 'tiny hidelib', on: () => this.closeLib() })), this.libBody);
@@ -83,7 +83,7 @@ export class Desk extends Screen {
     root.append(top, this.nav, this.lib, this.midBox, this.insp, this.foot);
     const setH = h => { const v = clamp(h, 180, Math.max(200, innerHeight - 330)); root.style.setProperty('--tl', v + 'px'); return v; }; setH(pref.get('tlh', 300)); grip.addEventListener('pointerdown', e => { const h0 = this.foot.offsetHeight, y0 = e.clientY; track(e, m => { pref.set('tlh', setH(h0 + y0 - m.clientY)); }); }); grip.addEventListener('keydown', e => { const d = { ArrowUp: 20, ArrowDown: -20 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); pref.set('tlh', setH(this.foot.offsetHeight + d)); } });
     this.tl = new Timeline(this.tlBox, { phone: false, player: app.player, act }); app.stage.mount(this.stageBox, false); this.zoomed();
-    this.listen('select open', () => this.inspect()); this.listen('open', () => { this.library(this.libKey || 'media'); this.tl.scrollTo(-1); });
+    this.listen('select open', () => this.inspect()); this.listen('step', () => { const s = this.sig; this.inspect(); if (s === this.sig) this.inspPanel?.build(); }); this.listen('open', () => { this.library(this.libKey || 'media'); this.tl.scrollTo(-1); });
     // cards show the picture of the moment: fresh ones when the pointer comes back to the library
     this.lib.addEventListener('pointerenter', () => { if (['effects', 'filters', 'trans'].includes(this.libKey) && Math.abs((this.sampled ?? -9) - ed.t) > 0.4 && !app.player.playing) this.library(this.libKey, this.libPanel?.id, true); });
     if (ed.p) { this.library(remembered.lib || 'media'); this.inspect(); name.textContent = ed.p.name; ed.emit('history'); }
@@ -129,15 +129,16 @@ export class Phone extends Screen {
     this.tlBox = el('div', { class: 'tlbox' }); this.tools = el('nav', { class: 'tools', 'aria-label': 'Tools' }); this.sheet = el('section', { class: 'sheet', hidden: true });
     root.append(top, this.midBox, this.tlBox, this.tools, this.sheet);
     this.tl = new Timeline(this.tlBox, { phone: true, player: app.player, act }); app.stage.mount(this.stageBox, true);
-    this.listen('select open', () => { if (this.panel?.id && !ed.sel.has(this.panel.id)) this.close(); this.fill(); }); this.listen('change', rafThrottle(() => { if (ed.p && this.sig !== this.signature()) this.fill(); })); if (ed.p) this.fill();
+    this.listen('select open', () => { if (this.panel?.id && !ed.sel.has(this.panel.id)) this.close(); this.fill(); }); this.listen('step', () => { if (this.panel && this.panel.def !== LIBRARY.audio && (!this.panel.id || this.panel.r)) this.panel.build(); }); this.listen('change', rafThrottle(() => { if (ed.p && this.sig !== this.signature()) this.fill(); })); if (ed.p) this.fill();
   }
   signature() { const c = ed.one?.c; return c ? [c.id, c.type, !!c.rev, !!c.mute, !!c.cell, isMain(ed.p, c.id), ed.sel.size > 1].join() : 'none'; }
   /* the row of tools: for the project, or for the selected clip */
   fill() {
     if (!ed.p) return; const { act } = this, r = ed.one, c = r?.c, T = (ic, t, on, cls = '') => el('button', { type: 'button', class: cls, onclick: on }, icon(ic), el('span', {}, t)), L = (k, t) => T(LIBRARY[k].icon, t || LIBRARY[k].title, () => this.library(k)), P = (k, t, ic) => T(ic || PROPS[k].icon, t, () => this.prop(k)), was = this.sig?.split(',')[0]; this.sig = this.signature(); let list;
+    const more = T('more', 'More', e => act.context(e.currentTarget, r ? { kind: 'clip', r } : {}));                      // copy, paste, looks and markers: what a right click gives on a big screen
     const del = T('trash', 'Delete', () => ed.remove(), 'del'), back = el('button', { type: 'button', class: 'backb', 'aria-label': 'Done with this clip', onclick: () => ed.select(null) }, icon('down')), split = T('split', 'Split', () => act.split()), dup = T('dup', 'Duplicate', () => ed.duplicate()), order = [T('front', 'Forward', () => ed.lane(c.id, 1)), T('behind', 'Back', () => ed.lane(c.id, -1))];
-    if (!c) list = [T('media', 'Media', act.add), L('audio'), L('text'), L('stickers'), T('over', 'Overlay', act.overlay), L('split'), L('effects'), L('filters'), T('adjust', 'Adjust', () => this.layerAdjust()), T('cc', 'Captions', () => this.captions()), T('trans', 'Transitions', () => this.library('trans')), P('ratio', 'Shape'), P('bg', 'Background'), P('project', 'Project')];
-    else if (ed.sel.size > 1) list = [back, split, T('copy', 'Copy', act.copy), dup, del];
+    if (!c) list = [T('media', 'Media', act.add), L('audio'), L('text'), L('stickers'), T('over', 'Overlay', act.overlay), L('split'), L('effects'), L('filters'), T('adjust', 'Adjust', () => this.layerAdjust()), T('cc', 'Captions', () => this.captions()), T('trans', 'Transitions', () => this.library('trans')), P('ratio', 'Shape'), P('bg', 'Background'), P('project', 'Project'), T('file', 'Files', () => this.library('media')), more];
+    else if (ed.sel.size > 1) list = [back, split, T('copy', 'Copy', act.copy), dup, more, del];
     else if (c.type === 'audio') list = [back, split, P('sound', 'Volume'), P('speed', 'Speed'), P('voice', 'Voice'), P('clean', 'Clean', 'eq'), !c.mute && P('pauses', 'Pauses'), P('beat', 'Beats'), dup, del];
     else if (c.type === 'text') list = [back, T('edit', 'Edit', () => this.details(c.id)), P('style', 'Style', 'text'), P('anim', 'Animate'), canSpeak && P('say', 'Read aloud'), split, P('pose', 'Place'), P('blend', 'Opacity'), P('clipfx', 'Effects'), dup, ...order, del];
     else if (PROPS.cover.when(c)) list = [back, T('target', 'Follow', () => act.track(c.id)), P('cover', 'Settings', 'adjust'), split, P('pose', 'Place'), dup, ...order, del];
@@ -148,6 +149,7 @@ export class Phone extends Screen {
       const main = isMain(ed.p, c.id), v = c.type === 'video', film = c.type !== 'color', snd = v && lib.get(c.media)?.rec.sound;
       list = [back, c.cell && P('cell', 'Split screen'), split, P('speed', v ? 'Speed' : 'Length'), snd && P('sound', 'Volume'), P('anim', 'Animate'), v && P('steady', 'Steady'), film && !c.cell && T('crop', 'Crop', () => act.crop(c.id)), T('filter', 'Filter', () => this.library('filters')), P('adjust', 'Adjust'), P('clipfx', 'Effects'), film && P('cut', 'Cut-out'), P('mask', 'Mask'), film && P('chroma', 'Green screen'), c.type === 'color' && P('color', 'Colour'), P('blend', 'Opacity'), !c.cell && P('pose', 'Place'), P('frame', 'Border', 'mrect'), main && P('bg', 'Background'), snd && P('voice', 'Voice'), snd && P('clean', 'Clean', 'eq'), snd && !c.mute && P('pauses', 'Pauses'), film && T('swap', 'Replace', () => act.replace(c.id)), v && T('reverse', c.rev ? 'Forwards' : 'Reverse', () => act.reverse(c.id)), v && T('freeze', 'Freeze', act.freeze), snd && !c.mute && T('detach', 'Detach', () => ed.detach(ed.one)), dup, main && film ? T('over', 'To overlay', () => { if (ed.toOver(c.id) === 'last') toast('The main track needs at least one clip'); }) : null, ...(!main ? [film && T('media', 'To main', () => ed.toMain(c.id)), ...order] : []), del];
     }
+    if (c && ed.sel.size < 2) list.splice(list.lastIndexOf(del), 0, more);
     const keep = was === this.sig.split(',')[0] ? this.tools.scrollLeft : 0; this.tools.replaceChildren(...list.filter(Boolean)); this.tools.scrollLeft = keep;
   }
   open(def, id, title) {
@@ -161,7 +163,7 @@ export class Phone extends Screen {
   layerAdjust() { import('./library.js').then(m => { m.addLayer('adjust', { adj: {} }); this.prop('adjust'); }); }
   captions() { this.library('text'); const b = [...this.sheet.querySelectorAll('.tabs button')].find(x => x.textContent === 'Captions'); b?.click(); }
   /* the phone's own back button */
-  back() { if (this.alone) { this.fullview(false); return true; } if (this.close()) return true; if (ed.sel.size) { ed.select(null); return true; } return false; }
+  back() { if (this.app.stage.quit) { this.app.stage.quit(); return true; } if (this.alone) { this.fullview(false); return true; } if (this.close()) return true; if (ed.sel.size) { ed.select(null); return true; } return false; }
 }
 
 const KEYS = [['Play and pause', 'Space'], ['A second back, play or play faster', 'J L'], ['Split', 'S'], ['Split every track', 'Shift+S'], ['Cut away left or right of the playhead', 'Q W'], ['Delete', 'Del'], ['Undo, redo', 'Ctrl+Z Ctrl+Y'], ['Copy, cut, paste', 'Ctrl+C Ctrl+X Ctrl+V'], ['Duplicate', 'Ctrl+D'], ['Select everything', 'Ctrl+A'], ['One picture back or on', '← →'], ['One second back or on', 'Shift+← Shift+→'], ['Previous or next cut, marker or keyframe', '↑ ↓'], ['Previous or next clip', 'Ctrl+← Ctrl+→'], ['Beginning, end', 'Home End'], ['Keyframe', 'K'], ['Marker', 'M'], ['Crop', 'C'], ['Snapping', 'N'], ['Zoom the timeline', '+ −'], ['Show everything', 'Shift+Z'], ['Full screen', 'F'], ['Export', 'Ctrl+E']];

@@ -38,7 +38,7 @@ export function dialog({ title, body, actions = [], cls = '', close = true, oncl
   const wait = new Promise(r => { answer = r; });
   const shut = v => { if (!open) return; open = false; back.classList.add('out'); setTimeout(() => back.remove(), 160); removeEventListener('keydown', keys, true); before?.focus?.(); onclose?.(v); answer(v); };
   const keys = e => { if (host().lastElementChild !== back && [...host().querySelectorAll('.backdrop')].pop() !== back) return; if (e.key === 'Escape' && close) { e.stopPropagation(); e.preventDefault(); shut(null); } if (e.key === 'Tab') { const f = [...box.querySelectorAll('button, input, select, textarea, [tabindex="0"]')].filter(x => !x.disabled && x.offsetParent); if (!f.length) return; const i = f.indexOf(document.activeElement); if (e.shiftKey ? i <= 0 : i === f.length - 1) { e.preventDefault(); f[e.shiftKey ? f.length - 1 : 0].focus(); } } };
-  const foot = el('div', { class: 'dfoot' }, actions.map(a => el('button', { class: 'btn ' + (a.main ? 'main ' : '') + (a.danger ? 'danger' : ''), type: 'button', onclick: async () => { const v = a.on ? await a.on() : a.value; if (v !== false) shut(v === undefined ? a.value : v); } }, a.text)));
+  const foot = el('div', { class: 'dfoot' }, actions.map(a => el('button', { class: 'btn ' + (a.main ? 'main ' : '') + (a.danger ? 'danger' : ''), type: 'button', onclick: async () => { if (!a.on) { shut(a.value); return; } const v = await a.on(); if (v !== false) shut(v === undefined ? a.value : v); } }, a.text)));
   box.append(...[title && el('div', { class: 'dhead' }, el('h2', {}, title), close && btn({ icon: 'x', tip: 'Close', on: () => shut(null) })), el('div', { class: 'dbody' }, body), actions.length && foot].filter(Boolean));
   back.addEventListener('pointerdown', e => { if (e.target === back && close) shut(null); });
   addEventListener('keydown', keys, true); host().append(back);
@@ -50,7 +50,7 @@ export function askText(title, value, yes = 'Save', hint = '') { const i = el('i
 
 /* ---------- menus ---------- */
 let menuOpen = null;
-export function closeMenu() { if (menuOpen) { menuOpen.remove(); menuOpen = null; removeEventListener('pointerdown', outside, true); removeEventListener('keydown', menuKeys, true); } }
+export function closeMenu() { const m = menuOpen; if (m) { menuOpen = null; removeEventListener('pointerdown', outside, true); removeEventListener('keydown', menuKeys, true); if (m.contains(document.activeElement)) document.activeElement.blur(); m.remove(); } }       // blur first: a field that is still being typed in then tells its value
 const outside = e => { if (menuOpen && !menuOpen.contains(e.target)) { closeMenu(); } };
 const menuKeys = e => { const list = [...menuOpen.querySelectorAll('button:not(:disabled)')], i = list.indexOf(document.activeElement); if (e.key === 'Escape') closeMenu(); else if (e.key === 'ArrowDown') list[(i + 1) % list.length]?.focus(); else if (e.key === 'ArrowUp') list[(i - 1 + list.length) % list.length]?.focus(); else return; e.preventDefault(); e.stopPropagation(); };
 /* items: { text, icon, key, on, off, danger, tick } or null for a line. at: an element or { x, y } */
@@ -82,7 +82,7 @@ export function slider({ label, min = 0, max = 1, step, def, get, set, done, fmt
   const e = el('div', { class: 'sl' + (label ? '' : ' bare'), title: tip }, label && el('label', {}, label), rail, val, side);
   let now = null;
   const show = v => { now = v; const k = clamp(to(v), 0, 1), h = clamp(to(home), 0, 1); knob.style.left = k * 100 + '%'; fill.style.left = Math.min(k, h) * 100 + '%'; fill.style.width = Math.abs(k - h) * 100 + '%'; val.textContent = F(v); rail.setAttribute('aria-valuenow', String(+v.toFixed(3))); rail.setAttribute('aria-valuetext', F(v)); e.classList.toggle('moved', Math.abs(v - home) > st * 0.6); };
-  const put = (v, end) => { v = snap(v); if (Math.abs(v - home) < (max - min) * 0.012 && !end) v = home; if (v !== now) { show(v); set(v); } if (end) done?.(); };
+  const put = (v, end) => { v = snap(v); if (Math.abs(to(v) - to(home)) < 0.012 && !end) v = home; if (v !== now) { show(v); set(v); } if (end) done?.(); };
   rail.addEventListener('pointerdown', ev => {
     if (ev.button) return; const r = rail.getBoundingClientRect(), x0 = ev.clientX, k0 = clamp(to(now), 0, 1), onKnob = Math.abs(x0 - (r.left + k0 * r.width)) < 16, touch = ev.pointerType !== 'mouse'; let live = !touch, y0 = ev.clientY;
     if (!touch && !onKnob) put(from(clamp((x0 - r.left) / r.width, 0, 1)));
@@ -91,7 +91,7 @@ export function slider({ label, min = 0, max = 1, step, def, get, set, done, fmt
   });
   rail.addEventListener('dblclick', () => { show(home); set(home); done?.(); });
   rail.addEventListener('keydown', ev => { const d = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[ev.key]; if (d) { ev.preventDefault(); ev.stopPropagation(); put(now + d * st * (ev.shiftKey ? 10 : 1), true); } if (ev.key === 'Home') { ev.preventDefault(); put(home, true); } });
-  val.addEventListener('click', () => { const i = el('input', { class: 'val', value: F(now).replace(/[^\d.,:-]/g, ''), inputmode: 'decimal' }); let live = true; val.replaceWith(i); i.focus(); i.select(); const end = ok => { if (!live) return; live = false; i.replaceWith(val); const v = P(i.value.replace(',', '.')); if (ok && isFinite(v)) { const w = clamp(v, min, max); show(w); set(w); done?.(); } }; i.addEventListener('blur', () => end(true)); i.addEventListener('keydown', k => { k.stopPropagation(); if (k.key === 'Enter') end(true); if (k.key === 'Escape') end(false); }); });
+  val.addEventListener('click', () => { const i = el('input', { class: 'val', value: F(now).replace(/[^\d.,:-]/g, ''), inputmode: 'decimal' }), was = i.value; let live = true; val.replaceWith(i); i.focus(); i.select(); const end = ok => { if (!live) return; live = false; i.replaceWith(val); const v = P(i.value.replace(',', '.')); if (ok && i.value !== was && isFinite(v)) { const w = clamp(v, min, max); show(w); set(w); done?.(); } }; i.addEventListener('blur', () => end(true)); i.addEventListener('keydown', k => { k.stopPropagation(); if (k.key === 'Enter') end(true); if (k.key === 'Escape') end(false); }); });
   e.sync = () => { const v = get(); if (v !== now && isFinite(v)) show(v); }; e.sync(); return e;
 }
 export function seg({ label, options, get, set, cls = '' }) {

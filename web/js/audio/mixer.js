@@ -17,7 +17,7 @@ export const once = (msg, transfer) => new Promise((ok, no) => { const id = 'c' 
 export const needsWork = c => !!(c.rev || c.curve || (c.speed || 1) !== 1 || c.voice || c.dn > 0 || (c.eq && c.eq.some(x => x)));
 
 /* a clip whose sound has been changed. The work runs ahead in the background and is kept until the clip changes. */
-const LEAD = 1;
+const LEAD = 1.6, ROOM = 8191;                             // LEAD: seconds on each side of the clip, for a transition of up to 3 s. ROOM: as in worker.js
 class Worked {
   constructor(c, m) { this.key = keyOf(c); this.l = []; this.r = []; this.starts = []; this.len = 0; this.wait = []; this.id = 'w' + ++seq; this.run(JSON.parse(JSON.stringify(c)), m).catch(e => { this.err = e; this.ring(); }); }
   ring() { const w = this.wait; this.wait = []; for (const f of w) f(); }
@@ -35,6 +35,7 @@ class Worked {
       left++; ask({ do: 'push', id: this.id, l, r }, [l.buffer, r.buffer]);
     }
     left++; ask({ do: this.dead ? 'drop' : 'end', id: this.id });
+    if (this.dead) { calls.delete(this.id); this.l = []; this.r = []; this.starts = []; this.len = 0; this.ring(); }           // nobody answers any more, so nothing must wait or be kept
   }
   /* samples counted from the start of the clip */
   async read(start, n) {
@@ -42,7 +43,7 @@ class Worked {
     while (!this.done && !this.err && !this.dead && this.len < a + n) await new Promise(q => this.wait.push(q));
     for (let i = 0; i < this.l.length; i++) {
       const s = this.starts[i], e = s + this.l[i].length; if (e <= a) continue; if (s >= a + n) break;
-      for (let j = Math.max(a, s), z = Math.min(a + n, e); j < z; j++) { l[j - a] = this.l[i][j - s] / 24000; r[j - a] = this.r[i][j - s] / 24000; }
+      for (let j = Math.max(a, s), z = Math.min(a + n, e); j < z; j++) { l[j - a] = this.l[i][j - s] / ROOM; r[j - a] = this.r[i][j - s] / ROOM; }
     }
     return [l, r];
   }
@@ -52,15 +53,17 @@ const keyOf = c => JSON.stringify([c.media, c.in, c.out, c.speed, c.curve, c.cr,
 const works = new Map();
 function worked(c, m) {
   let w = works.get(c.id);
-  if (!w || w.key !== keyOf(c)) { if (w) w.dead = true; works.set(c.id, w = new Worked(c, m)); if (works.size > 24) { const [k, o] = works.entries().next().value; if (k !== c.id) { o.dead = true; works.delete(k); } } }
+  if (!w || w.key !== keyOf(c)) { if (w) w.dead = true; works.set(c.id, w = new Worked(c, m)); }
+  w.used = performance.now(); if (works.size > 24) for (const [k, o] of works) { if (works.size <= 24) break; if (w.used - o.used > 10000) { o.dead = true; works.delete(k); } }           // never one that is playing
   return w;
 }
 /* starts the slow work for clips near a moment, so it is ready when playback gets there */
 export function warm(p, t, ahead = 8) { for (const s of sounding(p, t, t + ahead)) { const m = lib.get(s.c.media); if (m && m.rec.sound && needsWork(s.c)) worked(s.c, m); } }
 
+const FADE = 0.25;                                         // music goes down and up this gently where a clip with speech begins or ends
 export async function mix(p, t0, n, { rate = RATE } = {}) {
   const L = new Float32Array(n), R = new Float32Array(n), t1 = t0 + n / RATE, all = sounding(p, t0, t1).filter(s => lib.get(s.c.media)?.rec.sound);
-  const ducks = all.some(s => s.c.duck > 0) ? await Promise.all(all.filter(s => !s.c.duck && (s.c.vol ?? 1) > 0.05).map(async s => ({ s, p: await presence(lib.get(s.c.media)).catch(() => null) }))) : null;
+  const ducks = all.some(s => s.c.duck > 0) ? await Promise.all(sounding(p, t0 - FADE, t1 + FADE).filter(s => !s.c.duck && (s.c.vol ?? 1) > 0.05 && lib.get(s.c.media)?.rec.sound).map(async s => ({ s, p: await presence(lib.get(s.c.media)).catch(() => null) }))) : null;
   // a voice-over can turn all other sound down: a little before it starts, and back up slowly after it ends
   const leads = p.items.some(c => c.lead > 0) ? sounding(p, t0 - 0.5, t1 + 0.25).filter(s => s.c.lead > 0 && lib.get(s.c.media)?.rec.sound) : [];
   const under = t => { let v = 0; for (const s of leads) v = Math.max(v, s.c.lead * clamp(Math.min((t - s.start) / 0.25, (s.start + s.dur - t) / 0.5) + 1, 0, 1)); return Math.max(0, 1 - v); };
@@ -75,7 +78,7 @@ export async function mix(p, t0, n, { rate = RATE } = {}) {
     let g0 = null;
     const gain = i => {
       const lt = (off + i) / RATE; let g = volumeAt(c, clamp(lt, 0, s.dur), s.dur);
-      if (ducks && c.duck > 0) { let v = 0; for (const d of ducks) if (d.p) { const q = t0 + i / RATE - d.s.start; if (q >= 0 && q <= d.s.dur) v = Math.max(v, d.p[Math.min(d.p.length - 1, Math.max(0, Math.floor(srcAt(d.s.c, q) * 20)))] || 0); } g *= 1 - c.duck * 0.85 * v; }
+      if (ducks && c.duck > 0) { let v = 0; for (const d of ducks) if (d.p) { const q = t0 + i / RATE - d.s.start; const e = clamp(Math.min(q, d.s.dur - q) / FADE + 1, 0, 1); if (e > 0) v = Math.max(v, e * (d.p[Math.min(d.p.length - 1, Math.max(0, Math.floor(srcAt(d.s.c, clamp(q, 0, d.s.dur)) * 20)))] || 0)); } g *= 1 - c.duck * 0.85 * v; }
       if (leads.length && !(c.lead > 0)) g *= under(t0 + i / RATE);
       const x = off + i;
       if (x < bi) { const k = clamp((x + bf) / (bf + bi), 0, 1); g *= s.before > 0.01 ? Math.sin(k * Math.PI / 2) : k; }

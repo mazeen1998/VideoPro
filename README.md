@@ -1,6 +1,6 @@
 # VideoPro
 
-A video editor for Windows and Android. Everything is done on the device: no account, no upload, no watermark, no adverts.
+A video editor for Windows and Android that can also be hosted for Linux and any other computer with a browser. Everything is done on the device: no account, no upload, no watermark, no adverts.
 
 ## Get it
 
@@ -10,6 +10,13 @@ Both files are on this repository's **Releases** page. They are too large to kee
 |---|---|---|
 | Windows | `VideoPro-Setup.exe` | Open it. It installs for the current user, no administrator needed, and adds a Start menu entry. Remove it in Windows Settings, Apps. |
 | Android | `VideoPro.apk` | Copy it to the phone, open it there and allow the installation. Needs Android 10 or newer with an up-to-date "Android System WebView". |
+
+**Linux, or any computer in your network:** `python linux/build.py` makes `dist/VideoPro-Linux.tar.gz` with the editor and a small server that only needs Python 3. Unpack it, run `./videopro.sh`, and the editor opens in the browser. `linux/README.txt` explains how to open it to other computers, with the small server or with nginx.
+
+- Browsers only allow video editing on `localhost` or over **https**, so other computers need a certificate.
+- Use Google Chrome or another browser made from Chromium. On Linux these can't write AAC sound, so exports get Opus sound there, which some players and phones don't know. H.265 is often missing, and there is no reading aloud.
+- The files a visitor edits stay in their browser. The server never receives them.
+- This was tested on Windows with a browser that was made to behave like the ones on Linux, not on a Linux machine.
 
 - The installer carries no paid certificate, so other PCs may show "Windows protected your PC". Choose *More info*, then *Run anyway*. Android's Play Protect may ask as well.
 - Windows 11 has everything the app needs. Windows 10 needs Microsoft's WebView2 runtime, and VideoPro has not been tried there.
@@ -41,7 +48,7 @@ Both files are on this repository's **Releases** page. They are too large to kee
 - Background removal finds people only.
 - Pauses are found by loudness, so words like "um" stay.
 - Reading aloud uses the voices installed on the device. More can be added in the Windows or Android settings.
-- Projects stay on the device and point to the original files. There is no backup, and a clip whose file was moved or deleted has to be given a new one ("Replace").
+- Projects stay on the device and point to the original files. A clip whose file was moved or deleted has to be given a new one ("Replace"). To keep a project, or to move it to another device, use *Save a backup* in its menu on the first screen: it puts the project and all its files into one `.videopro` file.
 
 ## For developers
 
@@ -52,9 +59,10 @@ One app in two shells. No packages to install, no build step for the shared part
 | `web\` | the editor itself, used by both apps |
 | `windows\` | the Windows shell (C#, WebView2) |
 | `android\` | the Android shell (Java, WebView) |
+| `linux\` | a small server, an nginx example and the script that packs them for Linux |
 | `tests\` | the checks |
 | `tools\` | a small server for trying `web\` in a browser, the icon maker, and the script that fetched the AI parts |
-| `dist\` | the two finished apps, made by the build scripts (not in the repository) |
+| `dist\` | the finished apps, made by the build scripts (not in the repository) |
 
 After cloning, run this once. It fetches Transformers.js (Hugging Face, about 0.5 MB), the one part that is not kept in the repository, checks it against the publisher's checksum and writes the copy the app uses. The other AI parts are already here, so nothing else is downloaded. Captions from speech do not work without it.
 
@@ -70,6 +78,10 @@ powershell -ExecutionPolicy Bypass -File windows\build.ps1
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File android\build.ps1
+```
+
+```powershell
+python linux\build.py
 ```
 
 Test in the real Windows app, off the screen. A few jobs at a time keep the timings honest:

@@ -33,12 +33,12 @@ export function block(m, i) {
 export function forgetPcm(id) { for (const k of blocks.keys()) if (k.startsWith(id + ':')) blocks.delete(k); }
 
 const PAD = 24;                                          // extra source samples on each side for the resampler
-async function make(m, i) {
+async function make(m, i, again = false) {
   await m.open();
   const t = m.audio, l = new Float32Array(LEN), r = new Float32Array(LEN), k = t.rate / RATE;
   if (t.whole) { const s = i * LEN; l.set(t.whole[0].subarray(s, s + LEN)); r.set(t.whole[1].subarray(s, s + LEN)); return [l, r]; }
   const s0 = Math.floor(i * LEN * k) - PAD, n = Math.ceil(LEN * k) + PAD * 2, raw = [new Float32Array(n), new Float32Array(n)];
-  if (t.codec === 'pcm') await plain(m, t, s0, n, raw); else await decode(m, t, s0, n, raw);
+  if (t.codec === 'pcm') await plain(m, t, s0, n, raw); else if (await decode(m, t, s0, n, raw) && !again) return make(m, i, true);
   if (t.rate === RATE) { l.set(raw[0].subarray(PAD, PAD + LEN)); r.set(raw[1].subarray(PAD, PAD + LEN)); }
   else { const at = i * LEN * k - s0; resample(raw[0], l, at, k); resample(raw[1], r, at, k); }
   return [l, r];
@@ -50,20 +50,27 @@ async function plain(m, t, s0, n, out) {
     const b = await src.read(t.off[i], t.size[i]), d = new DataView(b.buffer, b.byteOffset, b.byteLength), fr = Math.floor(b.length / (B * ch));
     const get = fmt === 'f' ? (B === 8 ? p => d.getFloat64(p, little) : p => d.getFloat32(p, little)) : fmt === 'u' ? p => (d.getUint8(p) - 128) / 128 : B === 1 ? p => d.getInt8(p) / 128 : B === 2 ? p => d.getInt16(p, little) / 32768
       : B === 3 ? p => (little ? (d.getInt8(p + 2) << 16 | d.getUint16(p, true)) : (d.getInt8(p) << 16 | d.getUint16(p + 1))) / 8388608 : p => d.getInt32(p, little) / 2147483648;
-    for (let f = Math.max(0, s0 - at), e = Math.min(fr, s0 + n - at); f < e; f++) { const o = at + f - s0; out[0][o] = get(f * ch * B); out[1][o] = ch > 1 ? get((f * ch + 1) * B) : out[0][o]; }
+    for (let f = Math.max(0, s0 - at), e = Math.min(fr, s0 + n - at); f < e; f++) {
+      const o = at + f - s0, q = c => get((f * ch + c) * B); let l = q(0), r = ch > 1 ? q(1) : l;
+      if (ch >= 5) { const c = 0.707 * q(2), s = ch >= 6 ? 4 : 3; l = (l + c + 0.5 * q(s)) * 0.6; r = (r + c + 0.5 * q(s + 1)) * 0.6; }          // speech is in the middle one
+      out[0][o] = l; out[1][o] = r;
+    }
   }
 }
 /* a short run-up before the wanted part lets the decoder settle, so blocks join without a seam */
 const RUNUP = { mp3: 0.13, opus: 0.12, vorbis: 0.1 };
+/* Gives true when the sound turned out to have another rate than its file says, and has to be laid out again: the header of
+   HE-AAC names only half of it. */
 async function decode(m, t, s0, n, out) {
-  const src = m.source(), from = s0 / t.rate, to = (s0 + n) / t.rate, lead = RUNUP[t.codec] || 0.07;
-  let a = Math.max(0, lastAtOrBelow(t.us, (from - lead) * 1e6)), b = Math.min(t.n - 1, lastAtOrBelow(t.us, to * 1e6) + 1), err = null;
-  if (b < a) return;
+  const src = m.source(), rate = t.rate, from = s0 / rate, to = (s0 + n) / rate, lead = RUNUP[t.codec] || 0.07;
+  let a = Math.max(0, lastAtOrBelow(t.us, (from - lead) * 1e6)), b = Math.min(t.n - 1, lastAtOrBelow(t.us, to * 1e6) + 1), err = null, same = 0, other = 0, real = 0;
+  if (b < a) return false;
   // sound data often sits together in the file: fetch it in as few reads as possible
   const dec = new AudioDecoder({
     error: e => { err = e; },
     output: d => {
-      const fr = d.numberOfFrames, ch = d.numberOfChannels, at = Math.round(d.timestamp / 1e6 * t.rate) - s0;
+      const fr = d.numberOfFrames, ch = d.numberOfChannels, at = Math.round(d.timestamp / 1e6 * rate) - s0;
+      if (d.sampleRate !== rate) { other++; real = d.sampleRate; d.close(); return; } same++;
       if (at + fr > 0 && at < n && d.timestamp >= t.us[a] + (a > 0 ? 1 : -1)) {
         const x = [new Float32Array(fr), null];
         const plane = i => { const p = new Float32Array(fr); d.copyTo(p, { planeIndex: i, format: 'f32-planar' }); return p; };
@@ -74,11 +81,12 @@ async function decode(m, t, s0, n, out) {
       d.close();
     }
   });
-  dec.configure({ codec: t.codec, sampleRate: t.rate, numberOfChannels: t.ch, ...(t.desc ? { description: t.desc } : {}) });
-  for (let i = a; i <= b && !err; i++) dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: t.us[i], duration: t.durUs[i], data: await src.read(t.off[i], t.size[i]) }));
+  dec.configure({ codec: t.codec, sampleRate: t.said || rate, numberOfChannels: t.ch, ...(t.desc ? { description: t.desc } : {}) });
+  for (let i = a; i <= b; i++) { const data = await src.read(t.off[i], t.size[i]); if (err || dec.state !== 'configured') break; dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: t.us[i], duration: t.durUs[i], data })); }        // a broken piece closes the decoder, maybe during the reading
   if (!err) await dec.flush().catch(e => { err = e; });
   if (dec.state !== 'closed') dec.close();
   if (err && !m.badSound) { m.badSound = true; console.warn('sound of', m.name, err.message); }
+  if (other > same) { t.said = t.said || rate; t.rate = real; return true; } return false;
 }
 
 /* changes the sample rate with a 16 point windowed filter */

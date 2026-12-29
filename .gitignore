@@ -1,5 +1,8 @@
 # Finished packages are published as release files, not kept in the source tree.
 dist/
+# Made by the build scripts; they hold a copy of web, with the file named below.
+windows/build/
+android/build/
 
 # Transformers.js (Hugging Face) is fetched by tools\get-ai.ps1 instead of being kept here:
 # GitHub's secret scanner mistakes one of its class names for an API key and blocks the push.

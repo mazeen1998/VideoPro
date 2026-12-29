@@ -4,7 +4,7 @@ import { kind } from '../core/host.js';
 import { trouble } from '../core/trouble.js';
 import { videoConfig, audioConfig, bitrateFor } from '../export/exporter.js';
 
-export const VERSION = '1.0';
+export const VERSION = '1.1';
 const PLACE = { windows: 'Windows', android: 'Android', web: 'the browser' };
 
 async function details() {

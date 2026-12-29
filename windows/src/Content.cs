@@ -96,8 +96,14 @@ namespace VideoPro {
         static Reply Write(int id, long pos, byte[] b) { Output o; lock (outs) if (!outs.TryGetValue(id, out o)) return Reply.Text(404, "Not found", "This file is not open any more"); lock (o) { o.F.Position = pos; o.F.Write(b, 0, b.Length); } return Reply.Text(200, "OK", ""); }
         public static string End(int id, bool good) {
             Output o; lock (outs) { if (!outs.TryGetValue(id, out o)) return null; outs.Remove(id); }
-            lock (o) o.F.Dispose(); if (!good) { File.Delete(o.Part); return null; }
-            if (File.Exists(o.Path)) { try { File.Replace(o.Part, o.Path, null, true); } catch (IOException) { File.Delete(o.Path); File.Move(o.Part, o.Path); } } else File.Move(o.Part, o.Path); return o.Path;
+            lock (o) try { o.F.Dispose(); } catch (IOException) { try { o.F.Dispose(); } catch (IOException) { } File.Delete(o.Part); if (good) throw; return null; }         // the last bytes no longer fitted on the disk
+            if (!good) { File.Delete(o.Part); return null; }
+            try { if (File.Exists(o.Path)) { try { File.Replace(o.Part, o.Path, null, true); } catch (IOException) { File.Delete(o.Path); File.Move(o.Part, o.Path); } } else File.Move(o.Part, o.Path); return o.Path; }
+            catch (IOException) { return Aside(o); } catch (UnauthorizedAccessException) { return Aside(o); }
+        }
+        /* the old file is open in a player, or protected: the new one gets a name of its own */
+        static string Aside(Output o) {
+            string d = Path.GetDirectoryName(o.Path), n = Path.GetFileNameWithoutExtension(o.Path), e = Path.GetExtension(o.Path), q; int i = 2; do q = Path.Combine(d, n + " (" + i++ + ")" + e); while (File.Exists(q)); File.Move(o.Part, q); return q;
         }
         public static bool Busy { get { lock (outs) return outs.Count > 0; } }
         public static void Abandon() { List<int> l; lock (outs) l = new List<int>(outs.Keys); foreach (int id in l) try { End(id, false); } catch (Exception e) { Log.Write(e.Message); } }

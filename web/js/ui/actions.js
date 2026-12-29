@@ -1,13 +1,13 @@
 /* What the buttons, menus and shortcuts do. The screens differ; these don't. */
 import { ed, isMain } from '../core/editor.js';
 import { VISUAL, TIMED, mediaIds, clipDur } from '../core/project.js';
-import { clamp } from '../core/util.js';
+import { clamp, sleep } from '../core/util.js';
 import { pref } from '../core/store.js';
 import * as store from '../core/store.js';
 import { lib, probe, addMedia, dropMedia, ACCEPT } from '../media/media.js';
 import { measure, covered, runFor } from '../media/steady.js';
 import { reverseClip } from '../export/exporter.js';
-import { pickFiles, awake, keep } from '../core/host.js';
+import { pickFiles, awake, keep, held } from '../core/host.js';
 import { el, toast, dialog, ask, menu, vibrate } from './dom.js';
 import { cropDialog } from './crop.js';
 
@@ -24,10 +24,13 @@ export function makeActions(app) {
   const act = {
     /* ---------- files ---------- */
     async take(files) {
-      const out = [], bad = [], t = files.length ? toast(files.length > 1 ? `Reading 1 of ${files.length}` : 'Reading ' + (files[0].name || 'file'), { ms: 0 }) : null;
+      const home = ed.p?.id, out = [], bad = [], t = files.length ? toast(files.length > 1 ? `Reading 1 of ${files.length}` : 'Reading ' + (files[0].name || 'file'), { ms: 0 }) : null;
       for (const [i, f] of files.entries()) { if (files.length > 1) t.text(`Reading ${i + 1} of ${files.length}`); try { out.push(await addMedia(await probe(f))); } catch (e) { console.warn(f.name, e); bad.push([f.name, e.message]); } }
-      t?.close(); if (out.length && ed.p) ed.quietly(p => { for (const m of out) if (!p.bin.includes(m.id)) p.bin.push(m.id); });
+      for (let i = 0; ed.dragging && i < 300; i++) await sleep(50);                    // a drag puts everything back to how it began, with every move
+      t?.close(); if (ed.p?.id !== home) { if (out.length) toast('The project was left before its files had been read, so they were not added.', { kind: 'bad', ms: 7000 }); return []; }
+      if (out.length && ed.p) ed.quietly(p => { for (const m of out) if (!p.bin.includes(m.id)) p.bin.push(m.id); });
       if (bad.length === 1) toast(`${bad[0][0]}: ${bad[0][1]}`, { kind: 'bad', ms: 9000 }); else if (bad.length) dialog({ title: `${bad.length} files could not be opened`, body: el('ul', { class: 'plain' }, bad.map(([n, m]) => el('li', {}, el('b', {}, n), el('span', {}, m)))), actions: [{ text: 'OK', main: true, value: true }] });
+      for (const { name, rec } of out) if (rec.mute) toast(`${name}: its sound (${rec.mute}) can’t be read here, so it is silent. Convert the sound to AAC to hear it.`, { kind: 'bad', ms: 10000 }); else if (rec.blind) toast(`${name}: its picture (${rec.blind}) can’t be read here, so only its sound was added. Convert it to H.264 MP4 to see it.`, { kind: 'bad', ms: 10000 });
       return out;
     },
     async import({ accept = ACCEPT, what = 'any', then, multiple = true } = {}) { let f; try { f = await pickFiles(accept, multiple, what); } catch (e) { err(e); return []; } if (!f.length) return []; const l = await act.take(f); if (l.length) { if (then) then(l); else if (!ed.p.main.length) ed.place(l); else if (S().phone) ed.place(l); else toast(l.length > 1 ? `${l.length} files added to Media` : 'Added to Media', { action: { text: 'Put on timeline', on: () => ed.place(l) } }); } return l; },
@@ -70,7 +73,7 @@ export function makeActions(app) {
     /* the menu for a clip, a cut or an empty place */
     items(h) {
       const r = h.r ? ed.row(h.r.c.id) : null, k = S().phone ? {} : { split: 'S', del: 'Del', copy: 'Ctrl+C', paste: 'Ctrl+V', dup: 'Ctrl+D' };
-      if (!r) return [{ text: 'Paste', icon: 'paste', key: k.paste, off: !pref.get('clipboard', []).length, on: act.paste }, { text: 'Add videos and photos', icon: 'media', on: act.add }, { text: 'Add marker here', icon: 'marker', key: 'M', on: () => ed.mark() }];
+      if (!r) return [{ text: 'Paste', icon: 'paste', key: k.paste, off: !pref.get('clipboard', []).length, on: () => { if (h.t != null) ed.seek(h.t); act.paste(); } }, { text: 'Add videos and photos', icon: 'media', on: act.add }, { text: 'Add marker here', icon: 'marker', key: S().phone ? '' : 'M', on: () => { if (h.t != null) ed.seek(h.t); ed.mark(); } }];
       const c = r.c, main = isMain(ed.p, c.id), film = c.type === 'video' || c.type === 'image', one = ed.sel.size < 2, snd = c.type === 'video' && lib.get(c.media)?.rec.sound;
       return [
         { text: 'Split at playhead', icon: 'split', key: k.split, on: () => act.split() }, { text: 'Copy', icon: 'copy', key: k.copy, on: act.copy }, { text: 'Paste', icon: 'paste', key: k.paste, off: !pref.get('clipboard', []).length, on: act.paste }, { text: 'Duplicate', icon: 'dup', key: k.dup, on: () => ed.duplicate() }, null,
@@ -87,7 +90,7 @@ export function makeActions(app) {
 
 /* files that no project uses any more are removed from this app's own storage. The originals are never touched. */
 export async function tidyStore() {
-  if (ed.p) return; const [projects, media] = await Promise.all([store.all('projects'), store.keys('media')]), used = new Set(pref.get('clipboard', []).flatMap(x => [x.c.media, x.c.rev?.media])); for (const p of projects) for (const i of mediaIds(p)) used.add(i);
+  if (ed.p || await held()) return; const [projects, media] = await Promise.all([store.all('projects'), store.keys('media')]), used = mediaIds({ main: pref.get('clipboard', []).map(x => x.c), items: [] }); for (const p of projects) for (const i of mediaIds(p)) used.add(i);
   for (const id of media) { if (ed.p) return; if (!used.has(id)) await dropMedia(id); }
   if (!ed.p) keep((await store.all('media')).map(r => r.url).filter(Boolean));
 }

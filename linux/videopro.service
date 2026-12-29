@@ -1,0 +1,23 @@
+# Keeps VideoPro running on a Linux server without nginx.
+#   1. Unpack VideoPro to /opt/videopro
+#   2. sudo cp /opt/videopro/videopro.service /etc/systemd/system/
+#   3. Put your certificate into the ExecStart line, or leave it as it is when a web server with https is in front
+#   4. sudo systemctl enable --now videopro
+[Unit]
+Description=VideoPro video editor
+After=network.target
+
+[Service]
+# for other computers:  ExecStart=/usr/bin/python3 /opt/videopro/serve.py --host 0.0.0.0 --cert %d/cert --key %d/key
+#   together with       LoadCredential=cert:/path/to/fullchain.pem
+#                       LoadCredential=key:/path/to/privkey.pem
+ExecStart=/usr/bin/python3 /opt/videopro/serve.py
+Restart=on-failure
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

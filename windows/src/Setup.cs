@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 namespace VideoPro {
     static class Installer {
-        public const string Version = "1.0.0";
+        public const string Version = "1.1.0";
         const string Uninstall = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\VideoPro", OpenWith = @"Software\Classes\Applications\VideoPro.exe";
         static readonly string[] Kinds = { ".mp4", ".mov", ".m4v", ".webm", ".mkv", ".3gp" };
         static string sandbox;                                          // tests install into a folder of their own and leave the real places alone
@@ -42,10 +42,13 @@ namespace VideoPro {
             foreach (string f in new[] { MenuLink, DeskLink }) if (File.Exists(f)) File.Delete(f);
             Registry.CurrentUser.DeleteSubKeyTree(Key(Uninstall), false); Registry.CurrentUser.DeleteSubKeyTree(Key(OpenWith), false); if (sandbox != null) Registry.CurrentUser.DeleteSubKeyTree(@"Software\VideoPro-Test", false); else Native.SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
             if (projects && sandbox == null) for (int i = 0; i < 12 && Directory.Exists(Log.Folder); i++) try { Directory.Delete(Log.Folder, true); } catch (IOException) { Thread.Sleep(400); } catch (UnauthorizedAccessException) { Thread.Sleep(400); }      // the engine takes a moment to let go of its files
-            // a running program can't delete itself: a hidden command does it a moment later
-            if (string.Equals(Application.ExecutablePath, Exe, StringComparison.OrdinalIgnoreCase)) Process.Start(new ProcessStartInfo("cmd.exe", "/d /c \"ping -n 3 127.0.0.1 >nul & del /f /q \"" + Exe + "\" & rd \"" + Folder + "\"\"") { CreateNoWindow = true, UseShellExecute = false, WorkingDirectory = Path.GetTempPath() });
+            // a running program can't delete itself: a hidden command does it when the window is closed, see Leave
+            if (string.Equals(Application.ExecutablePath, Exe, StringComparison.OrdinalIgnoreCase)) last = true;
             else { if (File.Exists(Exe)) File.Delete(Exe); if (Directory.Exists(Folder) && Directory.GetFileSystemEntries(Folder).Length == 0) Directory.Delete(Folder); }
         }
+        static volatile bool last;
+        /* the very last thing the program does: tries for half a minute, once a second, until the file is free */
+        public static void Leave() { if (last) Process.Start(new ProcessStartInfo("cmd.exe", "/d /c \"for /l %i in (1,1,30) do if exist \"" + Exe + "\" (ping -n 2 127.0.0.1 >nul & del /f /q \"" + Exe + "\" & rd \"" + Folder + "\")\"") { CreateNoWindow = true, UseShellExecute = false, WorkingDirectory = Path.GetTempPath() }); }
     }
 
     /* ---------- the small window ---------- */

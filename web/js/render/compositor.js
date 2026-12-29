@@ -189,7 +189,7 @@ export class Compositor {
     const cw = pic.w * (1 - r[0] - r[2]), ch = pic.h * (1 - r[1] - r[3]), k = Math.max(t.w / cw, t.h / ch) * (bg.type === 'blur' ? 1.12 : 1);
     g.into(t, [0, 0, 0, 1]);
     const st = bg.type === 'blur' && pic.st;
-    g.draw(cached(layerProgram, { taps: clamp(Math.ceil(1 / k), 1, 4), ...(st && { steady: true }) }), t, { ...(st && { stA: st.A, stD: st.D }), tex: pic.tex, crop: [r[0], r[1], 1 - r[0] - r[2], 1 - r[1] - r[3]], flip: [bg.type === 'blur' && it.c.flipX ? 1 : 0, 0], rot: pic.rot / 90, foot: [1 / (cw * k), 1 / (ch * k)], px: [t.w, t.h], op: 1 }, { m: place(t.w, t.h, t.w / 2, t.h / 2, cw * k, ch * k, 0) });
+    g.draw(cached(layerProgram, { taps: clamp(Math.ceil(1 / k), 1, 4), ...(st && { steady: true }) }), t, { ...(st && { stA: st.A, stD: st.D }), tex: pic.tex, crop: [r[0], r[1], 1 - r[0] - r[2], 1 - r[1] - r[3]], flip: [bg.type === 'blur' && it.c.flipX ? 1 : 0, 0], rot: pic.rot / 90, foot: [1 / (cw * k), 1 / (ch * k)], px: [t.w, t.h], op: 1 }, { m: place(t.w, t.h, t.w / 2, t.h / 2, cw * k, ch * k, 0), blend: true });
     if (bg.type === 'blur') { const b = this.blur(t, (5 + (bg.k ?? 0.5) * 95) * Math.min(t.w, t.h) / 1080); g.draw(COPY, scene, { tex: b, op: 1 }); g.draw(FILL, scene, { color: [0, 0, 0, bg.dim ?? 0.18] }, { blend: true }); g.done(b); }
     else g.draw(COPY, scene, { tex: t, op: 1 });
     g.done(t);

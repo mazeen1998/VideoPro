@@ -174,12 +174,11 @@ export class MemorySink {
   }
 }
 
-/* 16-bit WAV from two channels of samples between -1 and 1 */
-export function wavBlob(l, r, rate) {
-  const n = l.length, b = new ArrayBuffer(44 + n * 4), d = new DataView(b), w = (p, s) => { for (let i = 0; i < s.length; i++) d.setUint8(p + i, s.charCodeAt(i)); };
+/* 16-bit WAV from two channels of samples between -1 and 1. n: how many samples each channel has */
+export function wavHead(n, rate) {
+  const b = new ArrayBuffer(44), d = new DataView(b), w = (p, s) => { for (let i = 0; i < s.length; i++) d.setUint8(p + i, s.charCodeAt(i)); };
   w(0, 'RIFF'); d.setUint32(4, 36 + n * 4, true); w(8, 'WAVEfmt '); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 2, true);
-  d.setUint32(24, rate, true); d.setUint32(28, rate * 4, true); d.setUint16(32, 4, true); d.setUint16(34, 16, true); w(36, 'data'); d.setUint32(40, n * 4, true);
-  const o = new Int16Array(b, 44);
-  for (let i = 0; i < n; i++) { o[i * 2] = Math.max(-1, Math.min(1, l[i])) * 32767; o[i * 2 + 1] = Math.max(-1, Math.min(1, r[i])) * 32767; }
-  return new Blob([b], { type: 'audio/wav' });
+  d.setUint32(24, rate, true); d.setUint32(28, rate * 4, true); d.setUint16(32, 4, true); d.setUint16(34, 16, true); w(36, 'data'); d.setUint32(40, n * 4, true); return new Uint8Array(b);
 }
+export function wavData(l, r) { const n = l.length, o = new Int16Array(n * 2); for (let i = 0; i < n; i++) { o[i * 2] = Math.max(-1, Math.min(1, l[i])) * 32767; o[i * 2 + 1] = Math.max(-1, Math.min(1, r[i])) * 32767; } return new Uint8Array(o.buffer); }
+export const wavBlob = (l, r, rate) => new Blob([wavHead(l.length, rate), wavData(l, r)], { type: 'audio/wav' });
