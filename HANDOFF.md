@@ -1,11 +1,11 @@
 # VideoPro handoff
 
-For whoever works on VideoPro next. `README.md` says what the app does, what it doesn't, and how to build it; this file says where it stands, how it works inside and what to watch out for. Last updated 2026-12-25.
+For whoever works on VideoPro next. `README.md` says what the app does, what it doesn't, and how to build it; this file says where it stands, how it works inside and what to watch out for. Last updated 2026-12-29.
 
 ## Where it stands
 
-- Version 1.0.0 is on the repository's Releases page: `VideoPro-Setup.exe` and `VideoPro.apk`.
-- **Version 1.1 is on the branch `fix/linux-hosting-and-bugs`, not released.** It adds hosting for Linux and browsers, backups of projects, the file list and copy and paste on the phone, and corrects about 60 mistakes that were found by reading the whole code again. The most important ones have a check in `tests\fixes.js`.
+- Version 1.1 is on the repository's Releases page: `VideoPro-Setup.exe`, `VideoPro.apk` and `VideoPro-Linux.tar.gz`.
+- **New in 1.1:** it adds hosting for Linux and browsers, backups of projects, the file list and copy and paste on the phone, and corrects about 60 mistakes that were found by reading the whole code again. The most important ones have a check in `tests\fixes.js`.
 - **Windows:** all 19 test jobs passed in the real app on 2026-12-25, a few at a time, on one Windows 11 PC with Intel graphics. Installing 1.1 over 1.0.0 and removing it were tried as well. Not tried on Windows 10, or on AMD or NVIDIA graphics.
 - **Android: never run on a real phone.** Only a stand-in on a PC was used.
 - **Linux: never run on a Linux machine.** The package, its server and exports without AAC were tested on Windows. `nginx.conf` and `videopro.service` have not been tried at all.
